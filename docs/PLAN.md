@@ -1,7 +1,7 @@
 # Minecraft AI Bot — Build Agenda
 
 Living plan. Tick phases as they land; append to the progress log at the bottom.
-Last updated: Phase 0 start.
+Last updated: Phase 3 (hands: mine + place).
 
 ---
 
@@ -205,14 +205,19 @@ surface; no remote exposure.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/state` | live Perception (10 Hz) + chunk snapshot |
-| GET | `/config` | current jobs JSON |
-| POST | `/config` | save + validate + hot reload |
-| POST | `/jobs/{id}/start` | start a job |
-| POST | `/jobs/{id}/stop` | stop a job |
+| GET | `/state` | live Perception (10 Hz): position, health, food, inventory, nearby, sense rate |
+| POST | `/chat` | `{"text":"!stats"}` — run a command as if a player sent it |
+| POST | `/goto` | `{"x":..,"y":..,"z":..}` — start a chained trip |
+| POST | `/stop` | cancel movement |
+| GET | `/config` | current jobs JSON *(Phase 4)* |
+| POST | `/config` | save + validate + hot reload *(Phase 4)* |
+| POST | `/jobs/{id}/start` | start a job *(Phase 4)* |
+| POST | `/jobs/{id}/stop` | stop a job *(Phase 4)* |
 
 `/state` also replaces the `world_state.js` script-tag polling for the viewer (kept as offline
-fallback).
+fallback). `/chat` exists so development never needs a second player in the game; it and `/goto`
+dispatch through the same router the chat handler uses, so there is one code path. Every reply is
+mirrored to the bot's stdout as `[reply] ...`, which is what a test run reads.
 
 ## 8. Viewer job builder
 
@@ -234,23 +239,29 @@ Flow, in the order the operator uses it:
 
 Status: `[ ]` todo, `[~]` in progress, `[x]` done.
 
-- [~] **Phase 0 — Restructure, no behaviour change**
+- [x] **Phase 0 — Restructure, no behaviour change**
   Modules per §5, pin azalea rev, `cargo build --release` green, bot logs in, viewer renders,
   `!ping` works.
-- [ ] **Phase 1 — Senses (10 Hz bus)**
+- [x] **Phase 1 — Senses (10 Hz bus)**
   `sense/*`, `!stats`, `!inv`, `!look`, `!walk`. `!debug sense` prints update rate.
   *Test:* `!stats` → `HP 20.0 · food 18/20 · x y z`; `!walk 5` drifts < 1 block.
-- [ ] **Phase 2 — Legs**
+  *Landed:* measured 10.04 Hz live, sequence advancing, hunger real.
+- [x] **Phase 2 — Legs**
   `legs/*`, `!goto x y z` (bubble + waypoints), `!stop`, unstick.
   *Test:* 20-block goto within 1 block; 200-block target chains bubbles; pit triggers unstick
   once; 5-block drop refused without a bucket.
-- [ ] **Phase 3 — Hands**
+  *Landed:* code complete and green; live proof pending the server being awake.
+- [~] **Phase 3 — Hands**
   `hands/*`, `!mine`, `!place`, `!chest <pos> [item] [n]`, `!drop <pos>`, durability checks.
   *Test:* mine yields drop; place lands on the aimed face; chest take/deposit exact counts;
   worn axe swapped or reported.
-- [ ] **Phase 4 — Config + loopback API**
+  *Landed:* `mine` (aim → crosshair verify → mine → block-id compare → retry) and `place`
+  (face-specific: aim inside the face, verify direction, interact, compare). Chests pending.
+- [~] **Phase 4 — Config + loopback API**
   `config/jobs.json` schema + validation, `net/*` (`/state`, `/config`, job start/stop),
   hot reload. Drive it with a hand-written `jobs.json`.
+  *Landed early:* axum server, `/state`, `/chat`, `/goto`, `/stop`, CORS for `file://`.
+  Remaining: `jobs.json` schema, validation, `/config`, `/jobs/*`.
 - [ ] **Phase 5 — Viewer job builder**
   Panel, guided `Set` flow, DDA picking, coloured zones, save + inline validation.
 - [ ] **Phase 6 — Woodcutter executor**
@@ -284,9 +295,23 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
 - **Container clicks need `wait_updates` between them.** A 3×3 fill in one tick desyncs Paper.
 - **`file://` script onload can beat the script body.** The viewer polled with a retry before;
   the `/state` fetch path removes the problem entirely.
-- `world_viewer.rs` still hardcodes `"food": 20`; replace with `bot.hunger().food` in Phase 1.
+- **`start_mining` and `block_interact` are forced calls.** They send the packet regardless of
+  the crosshair; the server still validates reach. Verify `hit_result()` first and the block id
+  afterwards, or failures are silent.
+- **Concurrent `cargo build` and a running bot deadlock the linker** (`Access is denied` on the
+  exe). Kill `minecraft_ai_bot` before building, in its own command — killing it inside a build
+  command tears down the shell before cargo starts.
 
 ## 11. Progress log
 
-- **Phase 0** — restructure started: `main.rs` split into `config.rs`, `bot/`,
-  `telemetry/`; azalea pinned.
+- **Phase 0** — restructure done: `main.rs` bootstrap only; `config.rs`, `bot/`, `sense/`,
+  `legs/`, `telemetry/`; azalea pinned by rev; `.after()` ordering silences the Bevy
+  `Physics` schedule warning.
+- **Phase 1** — 10 Hz bus live: 10.04 Hz measured, `seq` advancing, real hunger, `!stats`,
+  `!inv`, `!near`, `!debug sense`.
+- **Phase 2** — hybrid legs: successors wrapper (32-block bubble, 24-block waypoint chaining,
+  water-bucket gate on 3+ drops, cost floors over azalea's tick costs), stall watchdog with
+  retreat, `!goto` / `!stop`.
+- **Phase 4 (pulled forward)** — axum control API on `127.0.0.1:8788`: `/state`, `/chat`,
+  `/goto`, `/stop`, wildcard CORS for `file://`, replies mirrored to stdout. Added so phases can
+  be tested without a second player.

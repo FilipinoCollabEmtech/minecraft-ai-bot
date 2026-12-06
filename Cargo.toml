@@ -8,9 +8,11 @@ description = "Azalea-based Minecraft 26.3 chat/echo bot"
 # crates.io azalea 0.16.0 targets MC 26.1; main targets 26.3 (the server version).
 # Pinned by rev so `cargo update` cannot move the API under a half-finished phase.
 azalea = { git = "https://github.com/azalea-rs/azalea", rev = "d3f0ed613c07c9dcf6046271a6b721553ac39034", default-features = false, features = ["log", "online-mode"] }
+axum = "0.8"
 eyre = "0.6"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
 
 [[bin]]
 name = "minecraft_ai_bot"

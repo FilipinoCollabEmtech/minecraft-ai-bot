@@ -2,15 +2,24 @@
 //! from here; the handler itself stays a pure match so later phases can hand
 //! work to the job runner instead of doing it inline.
 
-use azalea::{BlockPos, Client, WalkDirection, core::position::Vec3, prelude::*};
+use azalea::{
+    BlockPos, Client, WalkDirection,
+    core::{direction::Direction, position::Vec3},
+    prelude::*,
+};
 use eyre::Result;
 
 use super::{State, walk};
-use crate::{legs, sense};
+use crate::{control, hands, legs, sense};
 
 pub async fn handle(bot: Client, event: Event, _state: State) -> Result<()> {
     match event {
-        Event::Spawn => bot.chat("online. try !help"),
+        Event::Spawn => {
+            // The control API needs a live client; a reconnect produces a new
+            // one, so it is re-attached here rather than once at startup.
+            control::attach(bot.clone());
+            say(&bot, "online. try !help");
+        }
         Event::Chat(packet) => {
             let (sender, content) = packet.split_sender_and_content();
             if sender.as_deref() == Some(bot.username().as_str()) {
@@ -18,7 +27,7 @@ pub async fn handle(bot: Client, event: Event, _state: State) -> Result<()> {
             }
             dispatch(&bot, content.trim()).await;
         }
-        Event::Death(_) => bot.chat("respawning..."),
+        Event::Death(_) => say(&bot, "respawning..."),
         Event::Disconnect(reason) => println!("disconnected: {reason:?}"),
         Event::ConnectionFailed(error) => eprintln!("connection failed: {error}"),
         _ => {}
@@ -27,9 +36,19 @@ pub async fn handle(bot: Client, event: Event, _state: State) -> Result<()> {
     Ok(())
 }
 
-async fn dispatch(bot: &Client, message: &str) {
+/// Send a chat line and mirror it to stdout.
+///
+/// Commands arrive over the control API as often as from a player, and nobody
+/// is reading the game chat then; the stdout copy is what a test run inspects.
+pub fn say(bot: &Client, text: impl Into<String>) {
+    let text = text.into();
+    println!("[reply] {text}");
+    bot.chat(text);
+}
+
+pub async fn dispatch(bot: &Client, message: &str) {
     if let Some(rest) = message.strip_prefix("!echo ") {
-        bot.chat(rest);
+        say(bot, rest);
         return;
     }
 
@@ -37,9 +56,9 @@ async fn dispatch(bot: &Client, message: &str) {
     let command = words.next().unwrap_or_default();
 
     match command {
-        "!ping" => bot.chat("pong"),
-        "!help" => bot.chat(
-            "!stats · !inv · !near · !look <x y z> · !walk <blocks> · !goto <x y z> · !stop · !debug sense",
+        "!ping" => say(bot, "pong"),
+        "!help" => say(bot, 
+            "!stats · !inv · !near · !look <x y z> · !walk <blocks> · !goto <x y z> · !mine <x y z> · !place <x y z> <item> · !stop · !debug sense",
         ),
         "!stats" => stats(bot),
         "!inv" => inventory(bot),
@@ -47,21 +66,21 @@ async fn dispatch(bot: &Client, message: &str) {
         "!look" => {
             let coords: Vec<f64> = words.filter_map(|word| word.parse().ok()).collect();
             if coords.len() != 3 {
-                bot.chat("usage: !look <x> <y> <z>");
+                say(bot, "usage: !look <x> <y> <z>");
                 return;
             }
             let target = Vec3::new(coords[0], coords[1], coords[2]);
             bot.look_at(target);
-            bot.chat(format!("looking at {:.1} {:.1} {:.1}", coords[0], coords[1], coords[2]));
+            say(bot, format!("looking at {:.1} {:.1} {:.1}", coords[0], coords[1], coords[2]));
         }
         "!walk" => {
             let distance: f64 = words.next().and_then(|word| word.parse().ok()).unwrap_or(0.0);
             if !(0.5..=64.0).contains(&distance) {
-                bot.chat("usage: !walk <0.5-64 blocks>");
+                say(bot, "usage: !walk <0.5-64 blocks>");
                 return;
             }
             if legs::is_busy() {
-                bot.chat("already pathfinding; !stop first");
+                say(bot, "already pathfinding; !stop first");
                 return;
             }
             let bot = bot.clone();
@@ -69,32 +88,28 @@ async fn dispatch(bot: &Client, message: &str) {
                 match walk::walk_straight(bot.clone(), distance).await {
                     Ok(report) => {
                         let note = if report.stalled { " (stalled)" } else { "" };
-                        bot.chat(format!(
+                        say(&bot, format!(
                             "walked {:.1}/{:.1} blocks in {:.1}s{note}",
                             report.travelled,
                             report.requested,
                             report.elapsed.as_secs_f64()
                         ));
                     }
-                    Err(error) => bot.chat(format!("walk failed: {error}")),
+                    Err(error) => say(&bot, format!("walk failed: {error}")),
                 }
             });
         }
         "!goto" => {
             let coords: Vec<f64> = words.filter_map(|word| word.parse().ok()).collect();
             if coords.len() != 3 {
-                bot.chat("usage: !goto <x> <y> <z>");
+                say(bot, "usage: !goto <x> <y> <z>");
                 return;
             }
-            let goal = BlockPos::new(
-                coords[0].floor() as i32,
-                coords[1].floor() as i32,
-                coords[2].floor() as i32,
-            );
+            let goal = block_pos(&coords);
             let bot = bot.clone();
             tokio::spawn(async move {
                 match legs::goto_chained(&bot, goal).await {
-                    Ok(report) => bot.chat(format!(
+                    Ok(report) => say(&bot, format!(
                         "arrived {} {} {} from {} {} {} · {} waypoints · {:.1}s · {} stalls",
                         report.end.x,
                         report.end.y,
@@ -106,7 +121,7 @@ async fn dispatch(bot: &Client, message: &str) {
                         report.elapsed.as_secs_f64(),
                         report.stalls
                     )),
-                    Err(error) => bot.chat(format!("goto failed: {error}")),
+                    Err(error) => say(&bot, format!("goto failed: {error}")),
                 }
             });
         }
@@ -114,45 +129,102 @@ async fn dispatch(bot: &Client, message: &str) {
             legs::cancel();
             bot.force_stop_pathfinding();
             bot.walk(WalkDirection::None);
-            bot.chat("stopped");
+            say(bot, "stopped");
+        }
+        "!mine" => {
+            let coords: Vec<f64> = words.filter_map(|word| word.parse().ok()).collect();
+            if coords.len() != 3 {
+                say(bot, "usage: !mine <x> <y> <z>");
+                return;
+            }
+            let pos = block_pos(&coords);
+            let bot = bot.clone();
+            tokio::spawn(async move {
+                match hands::mine::block(&bot, pos).await {
+                    Ok(mined) => say(&bot, format!(
+                        "broke {} at {}",
+                        mined.id.trim_start_matches("minecraft:"),
+                        mined.pos
+                    )),
+                    Err(error) => say(&bot, format!("mine failed: {error}")),
+                }
+            });
+        }
+        "!place" => {
+            let coords: Vec<f64> = words.by_ref().take(3).filter_map(|word| word.parse().ok()).collect();
+            let Some(item) = words.next() else {
+                say(bot, "usage: !place <x> <y> <z> <item>  (places on top of the block)");
+                return;
+            };
+            if coords.len() != 3 {
+                say(bot, "usage: !place <x> <y> <z> <item>");
+                return;
+            }
+            let support = block_pos(&coords);
+            let item = if item.contains(':') {
+                item.to_owned()
+            } else {
+                format!("minecraft:{item}")
+            };
+            let bot = bot.clone();
+            tokio::spawn(async move {
+                match hands::place::on_face(&bot, support, Direction::Up, &item).await {
+                    Ok(placed) => say(&bot, format!(
+                        "placed {} at {}",
+                        placed.item.trim_start_matches("minecraft:"),
+                        placed.pos
+                    )),
+                    Err(error) => say(&bot, format!("place failed: {error}")),
+                }
+            });
         }
         "!debug" => match words.next() {
             Some("sense") => sense_debug(bot),
-            _ => bot.chat("usage: !debug sense"),
+            _ => say(bot, "usage: !debug sense"),
         },
-        _ if message.starts_with('!') => bot.chat(format!("unknown command {command}; try !help")),
-        _ if !message.is_empty() => bot.chat(message),
+        _ if message.starts_with('!') => say(bot, format!("unknown command {command}; try !help")),
+        _ if !message.is_empty() => say(bot, message),
         _ => {}
     }
 }
 
+/// `[x, y, z]` as a block position, with `floor` so `-0.5` lands on block `-1`
+/// rather than `0`.
+fn block_pos(coords: &[f64]) -> BlockPos {
+    BlockPos::new(
+        coords[0].floor() as i32,
+        coords[1].floor() as i32,
+        coords[2].floor() as i32,
+    )
+}
+
 fn stats(bot: &Client) {
     match sense::latest() {
-        Some(perception) => bot.chat(perception.stats_line()),
-        None => bot.chat("perception not sampled yet"),
+        Some(perception) => say(bot, perception.stats_line()),
+        None => say(bot, "perception not sampled yet"),
     }
 }
 
 fn inventory(bot: &Client) {
     match sense::latest() {
-        Some(perception) => bot.chat(perception.inventory_line()),
-        None => bot.chat("perception not sampled yet"),
+        Some(perception) => say(bot, perception.inventory_line()),
+        None => say(bot, "perception not sampled yet"),
     }
 }
 
 fn nearby(bot: &Client) {
     match sense::latest() {
-        Some(perception) => bot.chat(perception.nearby_line()),
-        None => bot.chat("perception not sampled yet"),
+        Some(perception) => say(bot, perception.nearby_line()),
+        None => say(bot, "perception not sampled yet"),
     }
 }
 
 fn sense_debug(bot: &Client) {
     let Some(perception) = sense::latest() else {
-        bot.chat("perception not sampled yet");
+        say(bot, "perception not sampled yet");
         return;
     };
-    bot.chat(format!(
+    say(bot, format!(
         "{:.1} Hz · seq {} · sample age {} ms · {} nearby",
         sense::rate_hz(),
         perception.seq,

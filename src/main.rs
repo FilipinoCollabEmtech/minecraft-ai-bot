@@ -7,6 +7,8 @@ use telemetry::WorldViewerPlugin;
 
 mod bot;
 mod config;
+mod control;
+mod hands;
 mod legs;
 mod sense;
 mod telemetry;
@@ -22,6 +24,17 @@ async fn main() -> AppExit {
             std::process::exit(2);
         }
     };
+
+    let control_addr = std::env::var("MC_CONTROL")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| control::DEFAULT_ADDR.parse().expect("valid default address"));
+
+    tokio::spawn(async move {
+        if let Err(error) = control::serve(control_addr).await {
+            eprintln!("control API failed to bind {control_addr}: {error}");
+        }
+    });
 
     println!(
         "connecting to {} as {} (offline account)",
