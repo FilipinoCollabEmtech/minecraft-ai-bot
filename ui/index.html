@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minecraft AI · Control Deck</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">▦</div>
+      <div><strong>Minecraft AI</strong><small>Control Deck · template build</small></div>
+    </div>
+    <div class="topbar-meta">
+      <span class="pill" id="global-status"><i class="dot off"></i><span>Disconnected</span></span>
+      <span class="pill mono" id="server-pill">stem.acore.qzz.io:25565</span>
+      <span class="pill mono" id="clock">--:--:--</span>
+      <button class="icon-btn" data-action="theme" title="Toggle theme">◐</button>
+      <button class="icon-btn" data-action="notifications" title="Notifications">⚑<span class="badge-dot"></span></button>
+      <button class="icon-btn" data-action="settings" title="Settings">⚙</button>
+    </div>
+  </header>
+
+  <aside class="sidebar">
+    <nav class="nav">
+      <p class="nav-label">Workspace</p>
+      <button class="nav-item active" data-view="overview"><span>▣</span>Overview</button>
+      <button class="nav-item" data-view="chat"><span>✉</span>Chat &amp; Commands</button>
+      <button class="nav-item" data-view="players"><span>♟</span>Players</button>
+      <button class="nav-item" data-view="inventory"><span>▤</span>Inventory</button>
+      <button class="nav-item" data-view="navigation"><span>⌖</span>Movement &amp; Navigation</button>
+      <p class="nav-label">Behavior</p>
+      <button class="nav-item" data-view="automation"><span>⟳</span>Automation</button>
+      <button class="nav-item" data-view="combat"><span>⚔</span>Combat &amp; Survival</button>
+      <button class="nav-item" data-view="events"><span>≋</span>Events &amp; Logs</button>
+      <button class="nav-item" data-view="swarm"><span>⧉</span>Swarm / Multi-bot</button>
+      <p class="nav-label">System</p>
+      <button class="nav-item" data-view="settings"><span>⚙</span>Settings</button>
+      <button class="nav-item" data-view="developer"><span>⌘</span>Developer</button>
+      <button class="nav-item" data-view="help"><span>?</span>Help &amp; About</button>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="foot-line"><i class="dot off"></i><span>Bot core: idle</span></div>
+      <div class="foot-line"><span>Azalea main · MC 26.3</span></div>
+      <div class="foot-line"><span>UI shell v0.1</span></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="view-head">
+      <div>
+        <h1 id="view-title">Overview</h1>
+        <p id="view-subtitle">Everything at a glance. Panels are templates — no feature logic is connected yet.</p>
+      </div>
+      <div class="head-actions">
+        <button class="btn ghost" data-action="add-panel">+ Add panel</button>
+        <button class="btn ghost" data-action="reset-layout">Reset layout</button>
+        <button class="btn primary" data-action="connect">Connect bot</button>
+      </div>
+    </div>
+
+    <!-- OVERVIEW -->
+    <section class="view active" id="view-overview">
+      <div class="grid grid-4">
+        <article class="stat-card"><span class="stat-label">Session uptime</span><strong>00:00:00</strong><small>Since last connect</small></article>
+        <article class="stat-card"><span class="stat-label">Messages</span><strong>0</strong><small>Sent / received</small></article>
+        <article class="stat-card"><span class="stat-label">Game ticks</span><strong>0 /s</strong><small>20 TPS target</small></article>
+        <article class="stat-card"><span class="stat-label">Memory</span><strong>0 MB</strong><small>Process RSS</small></article>
+      </div>
+
+      <div class="grid grid-2">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Connection</h3><p>Server link and login state</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="state-banner"><i class="dot off"></i><div><strong>Disconnected</strong><span>Not joined to a world</span></div></div>
+            <div class="kv"><span>Server</span><span class="mono">stem.acore.qzz.io:25565</span></div>
+            <div class="kv"><span>Version</span><span class="mono">Paper 26.3 · protocol 777</span></div>
+            <div class="kv"><span>Account</span><span class="mono">JaxBot · offline</span></div>
+            <div class="kv"><span>Latency</span><span class="mono">— ms</span></div>
+            <div class="kv"><span>MOTD</span><span class="mono">A Minecraft Server</span></div>
+            <div class="row gap wrap">
+              <button class="btn primary" data-action="connect">Connect</button>
+              <button class="btn" data-action="disconnect">Disconnect</button>
+              <button class="btn ghost" data-action="reconnect">Reconnect</button>
+              <button class="btn ghost" data-action="ping">Ping server</button>
+            </div>
+          </div>
+        </article>
+
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Quick actions</h3><p>One-click bot controls</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="action-grid">
+              <button class="action" data-action="spawn"><span>✦</span>Force spawn</button>
+              <button class="action" data-action="respawn"><span>↺</span>Respawn</button>
+              <button class="action" data-action="jump"><span>↑</span>Jump once</button>
+              <button class="action" data-action="look"><span>◉</span>Look at</button>
+              <button class="action" data-action="chat-test"><span>✉</span>Send test chat</button>
+              <button class="action" data-action="stop-path"><span>■</span>Stop path</button>
+              <button class="action" data-action="reload"><span>⟳</span>Reload plugins</button>
+              <button class="action danger" data-action="panic"><span>⚠</span>Panic stop</button>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <div class="grid grid-3">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Vitals</h3><p>Health, hunger and experience</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="meter"><label>Health <span>20 / 20</span></label><div class="bar"><i class="fill health" style="width:100%"></i></div></div>
+            <div class="meter"><label>Hunger <span>20 / 20</span></label><div class="bar"><i class="fill hunger" style="width:100%"></i></div></div>
+            <div class="meter"><label>Armor <span>0 / 20</span></label><div class="bar"><i class="fill armor" style="width:0%"></i></div></div>
+            <div class="meter"><label>XP level <span>0</span></label><div class="bar"><i class="fill xp" style="width:0%"></i></div></div>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Position</h3><p>Last known coordinates</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="coord-grid"><div><span>X</span><strong class="mono">0.00</strong></div><div><span>Y</span><strong class="mono">64.00</strong></div><div><span>Z</span><strong class="mono">0.00</strong></div></div>
+            <div class="kv"><span>Dimension</span><span class="mono">overworld</span></div>
+            <div class="kv"><span>Biome</span><span class="mono">—</span></div>
+            <div class="kv"><span>Yaw / Pitch</span><span class="mono">0.0 / 0.0</span></div>
+            <div class="kv"><span>On ground</span><span class="mono">false</span></div>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Mini-map</h3><p>Chunk preview placeholder</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="map-placeholder"><div class="map-cross"></div><div class="map-pin">▲</div><span class="map-label">MAP / CHUNK PREVIEW</span></div>
+            <div class="row gap"><button class="btn ghost small" data-action="map-center">Center</button><button class="btn ghost small" data-action="map-zoom">Zoom</button><button class="btn ghost small" data-action="waypoint-add">+ Waypoint</button></div>
+          </div>
+        </article>
+      </div>
+
+      <article class="panel" data-panel>
+        <header class="panel-head"><div><h3>Recent activity</h3><p>Latest events across all panels</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+        <div class="panel-body">
+          <div class="log-list">
+            <div class="log-row"><time>--:--:--</time><span class="log-level info">INFO</span><span>Bot process started</span></div>
+            <div class="log-row"><time>--:--:--</time><span class="log-level warn">WARN</span><span>UI panels are templates — no backend connected</span></div>
+            <div class="log-row"><time>--:--:--</time><span class="log-level info">INFO</span><span>Default target: stem.acore.qzz.io:25565</span></div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- CHAT -->
+    <section class="view" id="view-chat">
+      <div class="grid grid-2 grid-chat">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Chat log</h3><p>Incoming and outgoing messages</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="filters"><button class="chip active" data-action="filter">All</button><button class="chip" data-action="filter">Chat</button><button class="chip" data-action="filter">Whisper</button><button class="chip" data-action="filter">System</button><button class="chip" data-action="filter">Commands</button></div>
+            <div class="search"><input type="search" placeholder="Search chat…" aria-label="Search chat"></div>
+            <div class="chat-log">
+              <div class="chat-line"><span class="mono">[--:--]</span> <b>System</b> Connected to server</div>
+              <div class="chat-line"><span class="mono">[--:--]</span> <b>JaxBot</b> online. try !help</div>
+              <div class="chat-line muted">No live messages — chat relay is not connected.</div>
+            </div>
+            <div class="composer"><input type="text" placeholder="Type a message or command…" aria-label="Chat message"><button class="btn primary" data-action="send-chat">Send</button></div>
+          </div>
+        </article>
+
+        <div class="stack">
+          <article class="panel" data-panel>
+            <header class="panel-head"><div><h3>Command console</h3><p>Direct command entry with history</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+            <div class="panel-body">
+              <div class="console"><div class="console-out">&gt; ready (template)</div><div class="console-out muted">Commands will appear here once wired.</div></div>
+              <div class="composer"><span class="prompt">&gt;</span><input type="text" placeholder="!ping" aria-label="Command"><button class="btn" data-action="run-command">Run</button></div>
+              <div class="row gap wrap"><span class="tag">History</span><button class="chip" data-action="history">!help</button><button class="chip" data-action="history">!echo hi</button><button class="chip" data-action="history">!ping</button></div>
+            </div>
+          </article>
+          <article class="panel" data-panel>
+            <header class="panel-head"><div><h3>Quick commands</h3><p>Common actions, one click away</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+            <div class="panel-body">
+              <div class="action-grid">
+                <button class="action" data-action="cmd-ping">!ping</button>
+                <button class="action" data-action="cmd-help">!help</button>
+                <button class="action" data-action="cmd-echo">!echo</button>
+                <button class="action" data-action="cmd-say">!say</button>
+                <button class="action" data-action="cmd-goto">!goto</button>
+                <button class="action" data-action="cmd-follow">!follow</button>
+                <button class="action" data-action="cmd-inventory">!inventory</button>
+                <button class="action" data-action="cmd-stop">!stop</button>
+              </div>
+            </div>
+          </article>
+          <article class="panel" data-panel>
+            <header class="panel-head"><div><h3>Chat rules</h3><p>Prefix, ignores and auto-reply rules</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+            <div class="panel-body">
+              <label class="field"><span>Command prefix</span><input value="!" aria-label="Command prefix"></label>
+              <label class="field"><span>Ignore list</span><input placeholder="player1, player2" aria-label="Ignore list"></label>
+              <label class="field"><span>Mention keywords</span><input placeholder="JaxBot, bot" aria-label="Mention keywords"></label>
+              <div class="switch-row"><span>Echo normal chat</span><button class="switch on" data-action="toggle" aria-label="Toggle echo"></button></div>
+              <div class="switch-row"><span>Ignore own messages</span><button class="switch on" data-action="toggle" aria-label="Toggle ignore self"></button></div>
+              <div class="switch-row"><span>Auto-reply to mentions</span><button class="switch" data-action="toggle" aria-label="Toggle auto reply"></button></div>
+              <label class="field"><span>Rate limit (msgs / sec)</span><input value="5" aria-label="Rate limit"></label>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLAYERS -->
+    <section class="view" id="view-players">
+      <div class="grid grid-2">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Player list</h3><p>Tab list with session details</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="search"><input type="search" placeholder="Find player…" aria-label="Find player"></div>
+            <div class="table-wrap"><table><thead><tr><th>Player</th><th>Ping</th><th>Gamemode</th><th>State</th><th></th></tr></thead><tbody>
+              <tr><td class="mono">ExamplePlayer</td><td>24 ms</td><td>Survival</td><td><span class="tag ok">Online</span></td><td><button class="link" data-action="inspect">Inspect</button></td></tr>
+              <tr><td class="mono">JaxBot</td><td>—</td><td>Survival</td><td><span class="tag">Idle</span></td><td><button class="link" data-action="inspect">Inspect</button></td></tr>
+              <tr class="muted"><td colspan="5">No live tab list — player tracking not connected.</td></tr>
+            </tbody></table></div>
+          </div>
+        </article>
+        <div class="stack">
+          <article class="panel" data-panel>
+            <header class="panel-head"><div><h3>Player detail</h3><p>Selected player inspector</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+            <div class="panel-body">
+              <div class="player-card"><div class="avatar">◕</div><div><strong class="mono">No player selected</strong><small>Click Inspect in the player list</small></div></div>
+              <div class="kv"><span>UUID</span><span class="mono">—</span></div>
+              <div class="kv"><span>Position</span><span class="mono">—</span></div>
+              <div class="kv"><span>Health</span><span class="mono">—</span></div>
+              <div class="kv"><span>Distance</span><span class="mono">—</span></div>
+              <div class="row gap wrap"><button class="btn small" data-action="follow">Follow</button><button class="btn small ghost" data-action="goto-player">Go to</button><button class="btn small ghost" data-action="whisper">Whisper</button></div>
+            </div>
+          </article>
+          <article class="panel" data-panel>
+            <header class="panel-head"><div><h3>Permissions</h3><p>Whitelist, operators and trusted players</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+            <div class="panel-body">
+              <label class="field"><span>Whitelist entries</span><input placeholder="name, name" aria-label="Whitelist entries"></label>
+              <label class="field"><span>Operator names</span><input placeholder="name, name" aria-label="Operator names"></label>
+              <div class="switch-row"><span>Only obey operators</span><button class="switch" data-action="toggle" aria-label="Toggle operator only"></button></div>
+              <div class="switch-row"><span>Allow DM commands</span><button class="switch on" data-action="toggle" aria-label="Toggle DM commands"></button></div>
+            </div>
+          </article>
+        </div>
+      </div>
+      <article class="panel" data-panel>
+        <header class="panel-head"><div><h3>Follow targets &amp; friends</h3><p>Saved players and tracking rules</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+        <div class="panel-body"><div class="empty">No saved players yet. This panel is ready for follow/friend logic.</div><button class="btn ghost small" data-action="add-friend">+ Add player</button></div>
+      </article>
+    </section>
+
+    <!-- INVENTORY -->
+    <section class="view" id="view-inventory">
+      <div class="grid grid-2">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Inventory</h3><p>36 slots + equipment preview</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="equip-row">
+              <div class="slot small" title="Helmet"></div>
+              <div class="slot small" title="Chestplate"></div>
+              <div class="slot small" title="Leggings"></div>
+              <div class="slot small" title="Boots"></div>
+              <div class="slot small" title="Offhand"></div>
+            </div>
+            <div class="slot-grid" id="inventory-grid"></div>
+            <div class="slot-grid hotbar" id="hotbar-grid"></div>
+            <div class="row gap wrap"><button class="btn small" data-action="sort-inv">Sort</button><button class="btn small ghost" data-action="drop-inv">Drop junk</button><button class="btn small ghost" data-action="refresh-inv">Refresh</button></div>
+          </div>
+        </article>
+        <div class="stack">
+          <article class="panel" data-panel>
+            <header class="panel-head"><div><h3>Item detail</h3><p>Hovered slot inspector</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+            <div class="panel-body">
+              <div class="empty">Hover a slot to inspect an item.</div>
+              <div class="kv"><span>Item</span><span class="mono">—</span></div>
+              <div class="kv"><span>Count</span><span class="mono">—</span></div>
+              <div class="kv"><span>Durability</span><span class="mono">—</span></div>
+              <div class="kv"><span>NBT</span><span class="mono">—</span></div>
+            </div>
+          </article>
+          <article class="panel" data-panel>
+            <header class="panel-head"><div><h3>Containers</h3><p>Chest, ender chest and trade slots</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+            <div class="panel-body">
+              <div class="tabs"><button class="tab active" data-action="tab">Chest</button><button class="tab" data-action="tab">Ender chest</button><button class="tab" data-action="tab">Trade</button></div>
+              <div class="empty">Open a container in-game to populate this panel.</div>
+              <div class="slot-grid mini" id="container-grid"></div>
+            </div>
+          </article>
+          <article class="panel" data-panel>
+            <header class="panel-head"><div><h3>Crafting</h3><p>Recipe placeholder</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+            <div class="panel-body"><div class="craft-grid"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><span class="craft-arrow">→</span><i class="result"></i></div><button class="btn ghost small" data-action="craft">Craft (template)</button></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- NAVIGATION -->
+    <section class="view" id="view-navigation">
+      <div class="grid grid-2">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Movement pad</h3><p>Directional controls and stances</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="dpad"><button data-action="move">W</button><div><button data-action="move">A</button><button data-action="move">S</button><button data-action="move">D</button></div></div>
+            <div class="row gap wrap"><button class="btn small" data-action="jump">Jump</button><button class="btn small ghost" data-action="sneak">Sneak</button><button class="btn small ghost" data-action="sprint">Sprint</button></div>
+            <div class="switch-row"><span>Sprint while moving</span><button class="switch" data-action="toggle" aria-label="Toggle sprint"></button></div>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Coordinates &amp; teleport</h3><p>Jump to exact position</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="coord-inputs"><label class="field"><span>X</span><input value="0" aria-label="X coordinate"></label><label class="field"><span>Y</span><input value="64" aria-label="Y coordinate"></label><label class="field"><span>Z</span><input value="0" aria-label="Z coordinate"></label></div>
+            <div class="row gap wrap"><button class="btn small" data-action="teleport">Teleport</button><button class="btn small ghost" data-action="copy-coords">Copy current</button><button class="btn small ghost" data-action="set-home">Set home</button></div>
+            <div class="kv"><span>Last goal</span><span class="mono">—</span></div>
+          </div>
+        </article>
+      </div>
+      <div class="grid grid-3">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Pathfinder</h3><p>Goal, progress and options</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <label class="field"><span>Goal (x,y,z or player)</span><input placeholder="e.g. 120,64,-40" aria-label="Path goal"></label>
+            <div class="meter"><label>Progress <span>0%</span></label><div class="bar"><i class="fill path" style="width:0%"></i></div></div>
+            <div class="switch-row"><span>Sprint</span><button class="switch on" data-action="toggle" aria-label="Toggle path sprint"></button></div>
+            <div class="switch-row"><span>Allow mining</span><button class="switch" data-action="toggle" aria-label="Toggle allow mining"></button></div>
+            <div class="switch-row"><span>Avoid water</span><button class="switch on" data-action="toggle" aria-label="Toggle avoid water"></button></div>
+            <div class="row gap"><button class="btn small" data-action="start-path">Start</button><button class="btn small ghost" data-action="stop-path">Stop</button></div>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Waypoints</h3><p>Saved locations</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="empty">No waypoints saved.</div>
+            <div class="table-wrap"><table><thead><tr><th>Name</th><th>XYZ</th><th></th></tr></thead><tbody><tr class="muted"><td colspan="3">—</td></tr></tbody></table></div>
+            <button class="btn ghost small" data-action="waypoint-add">+ Add waypoint</button>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>World state</h3><p>Chunks, dimension and time</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="kv"><span>World</span><span class="mono">—</span></div>
+            <div class="kv"><span>Dimension</span><span class="mono">overworld</span></div>
+            <div class="kv"><span>Loaded chunks</span><span class="mono">0</span></div>
+            <div class="kv"><span>World time</span><span class="mono">—</span></div>
+            <div class="kv"><span>Weather</span><span class="mono">clear</span></div>
+            <div class="kv"><span>Seed</span><span class="mono">—</span></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- AUTOMATION -->
+    <section class="view" id="view-automation">
+      <div class="grid grid-2">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Automation tasks</h3><p>Master toggles for bot behaviors</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body" id="task-list"></div>
+        </article>
+        <div class="stack">
+          <article class="panel" data-panel>
+            <header class="panel-head"><div><h3>Schedules</h3><p>Timed and recurring jobs</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+            <div class="panel-body">
+              <div class="table-wrap"><table><thead><tr><th>Name</th><th>Interval</th><th>Next</th><th></th></tr></thead><tbody>
+                <tr><td>Keep-alive chat</td><td>5 min</td><td>—</td><td><button class="link" data-action="edit">Edit</button></td></tr>
+                <tr><td>Inventory snapshot</td><td>1 min</td><td>—</td><td><button class="link" data-action="edit">Edit</button></td></tr>
+                <tr class="muted"><td colspan="4">Scheduling engine not connected.</td></tr>
+              </tbody></table></div>
+              <button class="btn ghost small" data-action="add-schedule">+ Add schedule</button>
+            </div>
+          </article>
+          <article class="panel" data-panel>
+            <header class="panel-head"><div><h3>Triggers</h3><p>Event → action rules</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+            <div class="panel-body">
+              <div class="trigger-row"><span>On low health</span><span class="mono">→ eat / retreat</span><button class="switch" data-action="toggle" aria-label="Toggle low health trigger"></button></div>
+              <div class="trigger-row"><span>On death</span><span class="mono">→ respawn + alert</span><button class="switch on" data-action="toggle" aria-label="Toggle death trigger"></button></div>
+              <div class="trigger-row"><span>On player join</span><span class="mono">→ greet</span><button class="switch" data-action="toggle" aria-label="Toggle join trigger"></button></div>
+              <div class="trigger-row"><span>On chat mention</span><span class="mono">→ reply</span><button class="switch" data-action="toggle" aria-label="Toggle mention trigger"></button></div>
+            </div>
+          </article>
+        </div>
+      </div>
+      <article class="panel" data-panel>
+        <header class="panel-head"><div><h3>Rule editor</h3><p>Text rule definition placeholder</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+        <div class="panel-body"><textarea class="code" spellcheck="false" aria-label="Rule editor">// Rules will be parsed here later.
+// Example shape:
+// on chat where message contains "!ping" -> reply "pong"</textarea><div class="row gap"><button class="btn small" data-action="save-rules">Save rules</button><button class="btn small ghost" data-action="validate-rules">Validate</button></div></div>
+      </article>
+    </section>
+
+    <!-- COMBAT -->
+    <section class="view" id="view-combat">
+      <div class="grid grid-3">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Survival vitals</h3><p>Live defensive stats</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="meter"><label>Health <span>20 / 20</span></label><div class="bar"><i class="fill health" style="width:100%"></i></div></div>
+            <div class="meter"><label>Armor <span>0 / 20</span></label><div class="bar"><i class="fill armor" style="width:0%"></i></div></div>
+            <div class="meter"><label>Hunger <span>20 / 20</span></label><div class="bar"><i class="fill hunger" style="width:100%"></i></div></div>
+            <div class="meter"><label>Saturation <span>5 / 5</span></label><div class="bar"><i class="fill xp" style="width:100%"></i></div></div>
+            <div class="switch-row"><span>Auto eat</span><button class="switch" data-action="toggle" aria-label="Toggle auto eat"></button></div>
+            <div class="switch-row"><span>Auto respawn</span><button class="switch on" data-action="toggle" aria-label="Toggle auto respawn"></button></div>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Combat log</h3><p>Hits taken and dealt</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="log-list"><div class="log-row"><time>--:--</time><span class="log-level muted">—</span><span>No combat events recorded</span></div></div>
+            <div class="kv"><span>Target</span><span class="mono">—</span></div>
+            <div class="kv"><span>Last damage</span><span class="mono">—</span></div>
+            <div class="row gap"><button class="btn small" data-action="attack">Attack</button><button class="btn small ghost" data-action="retreat">Retreat</button></div>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Death tracker</h3><p>Respawn statistics</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="stat-inline"><span>Deaths</span><strong>0</strong></div>
+            <div class="stat-inline"><span>Respawns</span><strong>0</strong></div>
+            <div class="stat-inline"><span>Last cause</span><strong class="mono">—</strong></div>
+            <button class="btn ghost small" data-action="force-respawn">Force respawn</button>
+          </div>
+        </article>
+      </div>
+      <article class="panel" data-panel>
+        <header class="panel-head"><div><h3>Active effects</h3><p>Potions and status effects</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+        <div class="panel-body"><div class="empty">No active effects. Effect tracking is not connected.</div><div class="chip-row"><span class="chip">Speed</span><span class="chip">Regeneration</span><span class="chip">Night vision</span><span class="chip">Fire resistance</span></div></div>
+      </article>
+    </section>
+
+    <!-- EVENTS -->
+    <section class="view" id="view-events">
+      <div class="grid grid-2">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Event stream</h3><p>Filterable live event feed</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="filters"><button class="chip active" data-action="filter">All</button><button class="chip" data-action="filter">Info</button><button class="chip" data-action="filter">Warn</button><button class="chip" data-action="filter">Error</button><button class="chip" data-action="filter">Chat</button><button class="chip" data-action="filter">Death</button></div>
+            <div class="log-list tall">
+              <div class="log-row"><time>--:--:--</time><span class="log-level info">INFO</span><span>UI shell loaded</span></div>
+              <div class="log-row"><time>--:--:--</time><span class="log-level warn">WARN</span><span>No event bridge attached</span></div>
+            </div>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Metrics</h3><p>Performance channels</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="metric"><span>TPS</span><div class="spark"><i style="height:60%"></i><i style="height:80%"></i><i style="height:70%"></i><i style="height:90%"></i><i style="height:65%"></i><i style="height:75%"></i><i style="height:85%"></i></div><strong>20.0</strong></div>
+            <div class="metric"><span>Packets in</span><div class="spark"><i style="height:30%"></i><i style="height:50%"></i><i style="height:40%"></i><i style="height:70%"></i><i style="height:45%"></i><i style="height:60%"></i><i style="height:55%"></i></div><strong>0/s</strong></div>
+            <div class="metric"><span>Packets out</span><div class="spark"><i style="height:20%"></i><i style="height:35%"></i><i style="height:25%"></i><i style="height:40%"></i><i style="height:30%"></i><i style="height:45%"></i><i style="height:35%"></i></div><strong>0/s</strong></div>
+            <div class="metric"><span>Latency</span><div class="spark"><i style="height:40%"></i><i style="height:42%"></i><i style="height:38%"></i><i style="height:44%"></i><i style="height:41%"></i><i style="height:39%"></i><i style="height:43%"></i></div><strong>— ms</strong></div>
+          </div>
+        </article>
+      </div>
+      <div class="grid grid-2">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Error console</h3><p>Panic and failure trace</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body"><div class="console error">&gt; no errors (template)</div><div class="row gap"><button class="btn small ghost" data-action="clear-errors">Clear</button><button class="btn small ghost" data-action="copy-errors">Copy</button></div></div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Export</h3><p>Log retention and download</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <label class="field"><span>Retention (lines)</span><input value="1000" aria-label="Retention lines"></label>
+            <div class="switch-row"><span>Write to disk</span><button class="switch" data-action="toggle" aria-label="Toggle disk logging"></button></div>
+            <div class="row gap wrap"><button class="btn small" data-action="export">Download log</button><button class="btn small ghost" data-action="clear-log">Clear log</button></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- SWARM -->
+    <section class="view" id="view-swarm">
+      <div class="grid grid-2">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Bot fleet</h3><p>All managed instances</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="table-wrap"><table><thead><tr><th>Name</th><th>Server</th><th>Status</th><th></th></tr></thead><tbody>
+              <tr><td class="mono">JaxBot</td><td class="mono">stem.acore.qzz.io</td><td><span class="tag">Idle</span></td><td><button class="link" data-action="inspect">Open</button></td></tr>
+              <tr class="muted"><td colspan="4">Swarm orchestration not connected.</td></tr>
+            </tbody></table></div>
+            <div class="row gap wrap"><button class="btn small" data-action="start-all">Start all</button><button class="btn small ghost" data-action="stop-all">Stop all</button><button class="btn small ghost" data-action="broadcast">Broadcast chat</button></div>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Add bot</h3><p>Spawn a new instance template</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <label class="field"><span>Username</span><input placeholder="BotName" aria-label="New bot username"></label>
+            <label class="field"><span>Server address</span><input value="stem.acore.qzz.io:25565" aria-label="New bot server"></label>
+            <label class="field"><span>Auth mode</span><select aria-label="Auth mode"><option>Offline</option><option>Microsoft</option></select></label>
+            <label class="field"><span>Role template</span><select aria-label="Role template"><option>Chat helper</option><option>Follower</option><option>Miner</option><option>Custom</option></select></label>
+            <button class="btn primary small" data-action="add-bot">Add instance</button>
+          </div>
+        </article>
+      </div>
+      <article class="panel" data-panel>
+        <header class="panel-head"><div><h3>Swarm policies</h3><p>Distribution and coordination rules</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+        <div class="panel-body">
+          <div class="switch-row"><span>Shared world state</span><button class="switch on" data-action="toggle" aria-label="Toggle shared world"></button></div>
+          <div class="switch-row"><span>Auto balance tasks</span><button class="switch" data-action="toggle" aria-label="Toggle auto balance"></button></div>
+          <div class="switch-row"><span>Broadcast command output</span><button class="switch" data-action="toggle" aria-label="Toggle broadcast output"></button></div>
+          <label class="field"><span>Max instances</span><input value="10" aria-label="Max instances"></label>
+        </div>
+      </article>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view" id="view-settings">
+      <div class="grid grid-2">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Connection settings</h3><p>Target and login</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <label class="field"><span>Address</span><input value="stem.acore.qzz.io" aria-label="Address"></label>
+            <label class="field"><span>Port</span><input value="25565" aria-label="Port"></label>
+            <label class="field"><span>Username</span><input value="JaxBot" aria-label="Username"></label>
+            <label class="field"><span>Auth mode</span><select aria-label="Auth mode"><option>Offline</option><option>Microsoft</option></select></label>
+            <label class="field"><span>Reconnect delay (sec)</span><input value="5" aria-label="Reconnect delay"></label>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Behavior</h3><p>Default bot responses</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="switch-row"><span>Echo normal chat</span><button class="switch on" data-action="toggle" aria-label="Toggle echo"></button></div>
+            <div class="switch-row"><span>Ignore own messages</span><button class="switch on" data-action="toggle" aria-label="Toggle ignore self"></button></div>
+            <div class="switch-row"><span>Auto respawn</span><button class="switch on" data-action="toggle" aria-label="Toggle respawn"></button></div>
+            <div class="switch-row"><span>Auto reconnect</span><button class="switch on" data-action="toggle" aria-label="Toggle reconnect"></button></div>
+            <label class="field"><span>Command prefix</span><input value="!" aria-label="Command prefix"></label>
+            <label class="field"><span>Join message</span><input value="online. try !help" aria-label="Join message"></label>
+          </div>
+        </article>
+      </div>
+      <div class="grid grid-3">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Appearance</h3><p>Theme and density</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <label class="field"><span>Theme</span><select aria-label="Theme"><option>Dark</option><option>Light</option><option>System</option></select></label>
+            <label class="field"><span>Density</span><select aria-label="Density"><option>Comfortable</option><option>Compact</option></select></label>
+            <div class="swatches"><button data-action="swatch" style="--sw:#7c9cff"></button><button data-action="swatch" style="--sw:#ffb86c"></button><button data-action="swatch" style="--sw:#7ee787"></button><button data-action="swatch" style="--sw:#ff7b9c"></button></div>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Notifications</h3><p>Alerts and channels</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="switch-row"><span>Desktop alerts</span><button class="switch" data-action="toggle" aria-label="Toggle desktop alerts"></button></div>
+            <div class="switch-row"><span>Sound on mention</span><button class="switch" data-action="toggle" aria-label="Toggle sound"></button></div>
+            <label class="field"><span>Webhook URL</span><input placeholder="https://…" aria-label="Webhook URL"></label>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Advanced</h3><p>API and diagnostics</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <label class="field"><span>Local API port</span><input value="8080" aria-label="API port"></label>
+            <label class="field"><span>API token</span><input type="password" value="••••••••" aria-label="API token"></label>
+            <div class="switch-row"><span>Debug mode</span><button class="switch" data-action="toggle" aria-label="Toggle debug"></button></div>
+            <div class="row gap"><button class="btn small" data-action="save-settings">Save</button><button class="btn small ghost" data-action="load-settings">Load</button><button class="btn small ghost" data-action="reset-settings">Reset</button></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- DEVELOPER -->
+    <section class="view" id="view-developer">
+      <div class="grid grid-2">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Local API</h3><p>Endpoints planned for wiring</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="endpoint"><span class="tag">GET</span><span class="mono">/api/status</span><small>bot state + server info</small></div>
+            <div class="endpoint"><span class="tag">POST</span><span class="mono">/api/chat</span><small>send a chat message</small></div>
+            <div class="endpoint"><span class="tag">GET</span><span class="mono">/api/players</span><small>tab list</small></div>
+            <div class="endpoint"><span class="tag">GET</span><span class="mono">/api/inventory</span><small>slot snapshot</small></div>
+            <div class="endpoint"><span class="tag">WS</span><span class="mono">/ws/events</span><small>live event stream</small></div>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Scripting</h3><p>Script list and editor placeholder</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="empty">No scripts loaded.</div>
+            <textarea class="code" spellcheck="false" aria-label="Script editor">// Script API will be defined later.
+// on_chat("!hello") { reply("hi"); }</textarea>
+            <div class="row gap"><button class="btn small" data-action="run-script">Run</button><button class="btn small ghost" data-action="stop-script">Stop</button><button class="btn small ghost" data-action="add-script">+ New</button></div>
+          </div>
+        </article>
+      </div>
+      <div class="grid grid-2">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Plugin manager</h3><p>Enable or disable bot plugins</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body" id="plugin-list"></div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Webhook tester</h3><p>Send a test payload</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <label class="field"><span>URL</span><input placeholder="https://…" aria-label="Webhook URL"></label>
+            <label class="field"><span>Payload</span><textarea class="code" aria-label="Payload">{"event":"test"}</textarea></label>
+            <button class="btn small" data-action="test-webhook">Send test</button>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- HELP -->
+    <section class="view" id="view-help">
+      <div class="grid grid-2">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Quick start</h3><p>How to use this shell</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <ol class="steps"><li>Pick a section in the sidebar.</li><li>Review the panels and tell me what to keep, remove or change.</li><li>Feature logic gets added one panel at a time later.</li></ol>
+            <div class="callout">Everything you click right now is a template — it will show a notice instead of controlling the bot.</div>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Command reference</h3><p>Commands planned in the bot</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="table-wrap"><table><thead><tr><th>Command</th><th>Effect</th></tr></thead><tbody>
+              <tr><td class="mono">!ping</td><td>Replies with pong</td></tr>
+              <tr><td class="mono">!echo &lt;text&gt;</td><td>Repeats text</td></tr>
+              <tr><td class="mono">!help</td><td>Lists commands</td></tr>
+              <tr><td class="mono">!goto x y z</td><td>Pathfind to coordinates</td></tr>
+              <tr><td class="mono">!follow &lt;name&gt;</td><td>Follow a player</td></tr>
+            </tbody></table></div>
+          </div>
+        </article>
+      </div>
+      <div class="grid grid-2">
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>Keyboard shortcuts</h3><p>UI navigation</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="kv"><span>Command palette</span><span class="kbd">Ctrl + K</span></div>
+            <div class="kv"><span>Toggle theme</span><span class="kbd">Ctrl + D</span></div>
+            <div class="kv"><span>Focus chat</span><span class="kbd">C</span></div>
+            <div class="kv"><span>Open settings</span><span class="kbd">Ctrl + ,</span></div>
+          </div>
+        </article>
+        <article class="panel" data-panel>
+          <header class="panel-head"><div><h3>About</h3><p>Build information</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <div class="panel-body">
+            <div class="kv"><span>UI</span><span class="mono">Control Deck shell v0.1</span></div>
+            <div class="kv"><span>Bot framework</span><span class="mono">azalea main · MC 26.3</span></div>
+            <div class="kv"><span>Default server</span><span class="mono">stem.acore.qzz.io:25565</span></div>
+            <div class="kv"><span>Storage</span><span class="mono">D:\Projects\Minecraft_Ai</span></div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite">UI template — this control isn't wired to the bot yet.</div>
+<script src="app.js"></script>
+</body>
+</html>

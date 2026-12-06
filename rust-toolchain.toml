@@ -1,0 +1,5 @@
+[toolchain]
+# azalea main uses nightly-only `core::gca` const generics and simdnbt's
+# portable SIMD/allocator APIs, so the project is pinned to current nightly.
+channel = "nightly"
+targets = ["x86_64-pc-windows-gnu"]

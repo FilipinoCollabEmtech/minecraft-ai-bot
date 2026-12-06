@@ -1,0 +1,16 @@
+[package]
+name = "minecraft_ai_bot"
+version = "0.1.0"
+edition = "2024"
+description = "Azalea-based Minecraft 26.3 chat/echo bot"
+
+[dependencies]
+# crates.io azalea 0.16.0 targets MC 26.1; main targets 26.3 (the server version).
+azalea = { git = "https://github.com/azalea-rs/azalea", branch = "main", default-features = false, features = ["log", "online-mode"] }
+eyre = "0.6"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[[bin]]
+name = "minecraft_ai_bot"
+path = "src/main.rs"

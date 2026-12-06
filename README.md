@@ -1,0 +1,53 @@
+# Minecraft AI bot
+
+Azalea-based Minecraft 26.3 bot that joins `stem.acore.qzz.io:25565` with an offline account, stays alive, and echoes chat.
+
+## Behavior
+
+- Joins with an offline account, respawns after death, reconnects after kicks.
+- On spawn: sends `online. try !help`.
+- `!ping` → `pong`
+- `!echo <text>` → repeats `<text>`
+- `!help` → lists commands
+- Any other chat from other players is echoed back. The bot ignores its own messages.
+- While connected, exports loaded chunks to `viewer\world_state.js` for the 3D World Viewer.
+
+## World Viewer
+
+Open `viewer\index.html` in a browser while the bot is running. It renders a 5×5 chunk area around the bot with Minecraft textures and block models adapted from prismarine-viewer, plus a cyan bot model with a facing arrow and chunk boundary boxes. Drag to look, WASD to fly, Space/Shift for vertical movement, scroll for speed; cutaway, texture, and first-person toggles are in the toolbar. See `viewer\README.md` for details.
+
+## Requirements
+
+Everything is installed on the D: drive:
+
+- Rustup home: `D:\Rust\rustup`
+- Cargo home: `D:\Rust\cargo`
+- Cargo bin: `D:\Rust\cargo\bin`
+- Portable MinGW-w64 (linker/gcc): `D:\mingw\mingw64\bin`
+- Toolchain: current nightly (pinned in `rust-toolchain.toml`; azalea main uses nightly-only `core::gca` and `simdnbt` features)
+- Azalea from GitHub `azalea-rs/azalea` `main` — required because the crates.io release targets MC 26.1 and your server is 26.3. `packet-event` is disabled since the bot doesn't consume raw packets (it would otherwise queue thousands of unused events).
+
+## Run
+
+```powershell
+$env:RUSTUP_HOME = 'D:\Rust\rustup'
+$env:CARGO_HOME = 'D:\Rust\cargo'
+$env:PATH = 'D:\Rust\cargo\bin;D:\mingw\mingw64\bin;' + $env:PATH
+
+cargo run --release
+```
+
+Override the target or bot name:
+
+```powershell
+cargo run --release -- <server-address:port> [username]
+```
+
+Or use `MC_ADDRESS` / `MC_USERNAME`. Defaults: `stem.acore.qzz.io:25565`, username `JaxBot` (1–16 characters). The built executable is `target\release\minecraft_ai_bot.exe`.
+
+## Notes
+
+- The account is `Account::offline(...)`, so the server must have `online-mode=false`. For a premium/Microsoft account, replace that call in `src/main.rs` with `Account::microsoft("email").await?`.
+- Azalea supports one Minecraft version at a time. `main` targets 26.3; switching servers on another version requires a matching azalea source.
+- Build artifacts stay under `target\` on D:; nothing is written to C: except one-time installer downloads in `D:\Temp`.
+- If the bot logs `Your Acore Hosting Server is starting` or `Server offline. Start or renew it in the panel`, the host has hibernated the server. Wake/renew it in the Acore Hosting panel, then rerun the bot; auto-reconnect will handle brief restarts.
