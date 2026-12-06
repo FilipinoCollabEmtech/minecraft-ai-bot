@@ -16,6 +16,25 @@ Azalea-based Minecraft 26.3 bot that joins `stem.acore.qzz.io:25565` with an off
 
 Open `viewer\index.html` in a browser while the bot is running. It renders a 5×5 chunk area around the bot with Minecraft textures and block models adapted from prismarine-viewer, plus a cyan bot model with a facing arrow and chunk boundary boxes. Drag to look, WASD to fly, Space/Shift for vertical movement, scroll for speed; cutaway, texture, and first-person toggles are in the toolbar. See `viewer\README.md` for details.
 
+## Project layout
+
+```
+src/
+├─ main.rs              bootstrap: config → ClientBuilder → plugins → handler
+├─ config.rs            address/username from argv or environment
+├─ bot/                 State component + chat command router
+└─ telemetry/           chunk exporter for the World Viewer
+config/                 jobs.json written by the viewer job builder (Phase 4)
+docs/PLAN.md            the build agenda: phases, API notes, config contract
+ui/                     dashboard templates
+viewer/                 standalone 3D world viewer
+```
+
+## Roadmap
+
+The bot is being built into a self-configuring tree farm. Phases, acceptance tests, the job
+config contract and the verified azalea API inventory live in [`docs/PLAN.md`](docs/PLAN.md).
+
 ## Requirements
 
 Everything is installed on the D: drive:

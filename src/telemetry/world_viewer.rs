@@ -10,6 +10,7 @@ use azalea::{
     ecs::{self as bevy_ecs, prelude::*},
     entity::{LocalEntity, LookDirection, Position},
     entity::metadata::Health,
+    local_player::Hunger,
     player::GameProfileComponent,
     world::{WorldName, Worlds},
 };
@@ -37,14 +38,14 @@ impl Plugin for WorldViewerPlugin {
 fn export_world(
     worlds: Res<Worlds>,
     mut tick: ResMut<ViewerTick>,
-    players: Query<(&WorldName, &Position, Option<&LookDirection>, Option<&Health>, Option<&GameProfileComponent>), With<LocalEntity>>,
+    players: Query<(&WorldName, &Position, Option<&LookDirection>, Option<&Health>, Option<&Hunger>, Option<&GameProfileComponent>), With<LocalEntity>>,
 ) {
     tick.0 += 1;
     if tick.0 % TICKS_PER_SNAPSHOT != 0 {
         return;
     }
 
-    let Ok((world_name, position, look, health, profile)) = players.single() else {
+    let Ok((world_name, position, look, health, hunger, profile)) = players.single() else {
         return;
     };
     let Some(world_arc) = worlds.get(world_name) else {
@@ -112,7 +113,15 @@ fn export_world(
 
     let bot_name = profile.map(|p| p.0.name.clone()).unwrap_or_else(|| "JaxBot".to_owned());
     let bot_health = health.map(|h| h.0 as u32).unwrap_or(20);
-    let bot_food: u32 = 20; // Not exposed by azalea yet
+    let bot_food = hunger.map(|h| h.food).unwrap_or(20);
+
+    let sense = crate::sense::latest();
+    let sense_json = json!({
+        "hz": crate::sense::rate_hz(),
+        "seq": sense.as_ref().map(|p| p.seq).unwrap_or(0),
+        "age_ms": sense.as_ref().map(|p| p.sampled_at.elapsed().as_millis()).unwrap_or(0),
+        "nearby": sense.as_ref().map(|p| p.nearby.len()).unwrap_or(0),
+    });
 
     let snapshot = json!({
         "updated": updated,
@@ -131,6 +140,7 @@ fn export_world(
         "min_y": min_y,
         "y_min": y_min,
         "y_max": y_max,
+        "sense": sense_json,
         "chunk_count": chunks.len(),
         "palette": palette,
         "chunks": chunks
