@@ -1,30 +1,32 @@
-/* World Viewer — renders chunk snapshots exported by the Rust bot. */
+/* World Viewer — renders chunk snapshots and Steve bot avatar with health/food bars. */
 (() => {
   "use strict";
 
   const canvasHost = document.getElementById("viewport");
-  const hud = {
-    status: document.getElementById("hud-status"),
-    coords: document.getElementById("hud-coords"),
-    chunks: document.getElementById("hud-chunks"),
-    blocks: document.getElementById("hud-blocks"),
-    fps: document.getElementById("hud-fps"),
-    updated: document.getElementById("hud-updated"),
-    world: document.getElementById("hud-world"),
-  };
 
   let scene, camera, renderer, worldGroup, botGroup, lineGroup;
+  let steveParts = null;
+  let statusCanvas = null;
+  let statusCtx = null;
+  let statusTexture = null;
+  let lastStatusKey = "";
+  let hudIconsReady = false;
+  const hudIcons = {};
+
   let lastUpdated = -1;
+  let snapshotRetry = 0;
   let framed = false;
   let cutaway = true;
   let texturesEnabled = true;
   let firstPerson = false;
   let atlasTexture = null;
+  let opaqueAtlasMaterial = null;
+  let translucentAtlasMaterial = null;
   const materialCache = new Map();
-  let blockCount = 0;
-  let frames = 0;
-  let fpsTime = performance.now();
-  let fps = 0;
+  const geometryCache = new Map();
+  let lastBotPos = null;
+  let walkPhase = 0;
+  let walkEnergy = 0;
   let yaw = 0.7;
   let pitch = -0.35;
   let flySpeed = 24;
@@ -37,13 +39,17 @@
     "minecraft:stone": 0x7d8590,
     "minecraft:cobblestone": 0x6d737c,
     "minecraft:mossy_cobblestone": 0x5f7359,
-    "minecraft:dirt": 0x7a5a3c,
-    "minecraft:grass_block": 0x6ea24a,
-    "minecraft:grass": 0x6ea24a,
-    "minecraft:podzol": 0x5c432c,
-    "minecraft:sand": 0xdac98f,
-    "minecraft:sandstone": 0xd8c483,
-    "minecraft:gravel": 0x8d8a84,
+    "minecraft:dirt": 0x8d6744,
+    "minecraft:grass_block": 0x8fd65b,
+    "minecraft:grass": 0x8fd65b,
+    "minecraft:short_grass": 0x99de60,
+    "minecraft:tall_grass": 0x99de60,
+    "minecraft:fern": 0x82cf54,
+    "minecraft:leaf_litter": 0xc48c4d,
+    "minecraft:podzol": 0x6e5134,
+    "minecraft:sand": 0xe6d69c,
+    "minecraft:sandstone": 0xe3cf8e,
+    "minecraft:gravel": 0x98958f,
     "minecraft:bedrock": 0x24262c,
     "minecraft:coal_ore": 0x50545c,
     "minecraft:iron_ore": 0xb59a78,
@@ -52,15 +58,15 @@
     "minecraft:emerald_ore": 0x4fbf77,
     "minecraft:redstone_ore": 0xb85252,
     "minecraft:lapis_ore": 0x4b69bd,
-    "minecraft:water": 0x3f78d6,
+    "minecraft:water": 0x458ef7,
     "minecraft:lava": 0xe0742e,
-    "minecraft:oak_log": 0x7a5b38,
-    "minecraft:oak_planks": 0xb99764,
-    "minecraft:oak_leaves": 0x4f913d,
-    "minecraft:birch_log": 0xc7bd9d,
-    "minecraft:birch_leaves": 0x8fb46b,
-    "minecraft:spruce_log": 0x5a4530,
-    "minecraft:spruce_leaves": 0x3e6b4f,
+    "minecraft:oak_log": 0x8a6840,
+    "minecraft:oak_planks": 0xc7a36d,
+    "minecraft:oak_leaves": 0x73c449,
+    "minecraft:birch_log": 0xd4cab0,
+    "minecraft:birch_leaves": 0x98cf63,
+    "minecraft:spruce_log": 0x634c35,
+    "minecraft:spruce_leaves": 0x5cb36a,
     "minecraft:glass": 0x9fd4e8,
     "minecraft:snow_block": 0xf2f6fb,
     "minecraft:snow": 0xf2f6fb,
@@ -71,6 +77,9 @@
     "minecraft:bricks": 0x9b5a48,
     "minecraft:stone_bricks": 0x81858e,
     "minecraft:deepslate": 0x555a63,
+    "minecraft:poppy": 0xd64541,
+    "minecraft:dandelion": 0xf4d03f,
+    "minecraft:torch": 0xf5b041,
   };
 
   function colorFor(name) {
@@ -81,34 +90,43 @@
     return new THREE.Color().setHSL(hue, 0.42, 0.48).getHex();
   }
 
+  function isTranslucentBlock(name) {
+    const k = name.replace(/^minecraft:/, "");
+    return (
+      k === "water" ||
+      k === "bubble_column" ||
+      k === "ice" ||
+      k === "frosted_ice" ||
+      k === "slime_block" ||
+      k === "honey_block" ||
+      k === "nether_portal" ||
+      k === "tinted_glass" ||
+      k.includes("stained_glass")
+    );
+  }
+
   function firstVariant(state) {
     if (!state) return null;
     if (state.variants) {
-      const first = Object.values(state.variants)[0];
-      return Array.isArray(first) ? first[0] : first;
+      const preferred =
+        state.variants[""] ||
+        state.variants["axis=y"] ||
+        state.variants["snowy=false"] ||
+        state.variants["half=bottom,shape=straight"] ||
+        state.variants["type=bottom"] ||
+        Object.values(state.variants)[0];
+      return Array.isArray(preferred) ? preferred[0] : preferred;
     }
     if (state.multipart) {
-      const part = state.multipart[0];
+      const part = state.multipart.find((p) => !p.when) || state.multipart[0];
       const apply = part?.apply;
       return Array.isArray(apply) ? apply[0] : apply;
     }
     return null;
   }
 
-  function textureForFace(model, element, face) {
-    const direct = element.faces?.[face]?.texture;
-    if (direct) return direct;
-    const textures = model.textures || {};
-    const alias = face === "up" ? "top" : face === "down" ? "bottom" : "side";
-    const pick = textures[face] || textures[alias] || textures.all;
-    if (Array.isArray(pick)) return pick[0]?.texture || pick[0];
-    return pick;
-  }
-
-  const SKY_COLOR = 0x87ceeb;
   const HORIZON_COLOR = 0xb3d9f2;
 
-  // Vertical gradient dome: deep sky blue up top, pale haze at the horizon.
   function makeSkyTexture() {
     const canvas = document.createElement("canvas");
     canvas.width = 4;
@@ -124,71 +142,575 @@
     const tex = new THREE.CanvasTexture(canvas);
     tex.magFilter = THREE.LinearFilter;
     tex.minFilter = THREE.LinearFilter;
+    if ("colorSpace" in tex) tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   }
 
-  function tintFor(name, face, tintIndex) {
-    if (tintIndex === undefined) return 0xffffff;
-    if (name.includes("leaves") || name === "vine") return 0x5aa052;
-    if (name === "water") return 0x4d7fd6;
-    if (name.includes("grass") || name === "sugar_cane") return 0x7ebd5a;
-    if (name.includes("redstone_wire")) return 0xff4b4b;
+  function tintFor(name, tintIndex) {
+    const k = name.replace(/^minecraft:/, "");
+    if (k === "red_poplar_leaves") return 0xd9563b;
+    if (k === "orange_poplar_leaves") return 0xe8862e;
+    if (k === "yellow_poplar_leaves") return 0xebc934;
+    if (k === "red_shrub") return 0xc94a38;
+    if (tintIndex === undefined || tintIndex === null) return 0xffffff;
+    if (k === "cherry_leaves") return 0xffffff;
+    if (k === "pale_oak_leaves") return 0xdce6d8;
+    if (k === "leaf_litter") return 0xc48c4d;
+    if (k === "water" || k === "bubble_column" || k === "water_cauldron") return 0x458ef7;
+    if (k === "birch_leaves") return 0x9ed964;
+    if (k === "spruce_leaves") return 0x68bf73;
+    if (k.includes("leaves") || k === "vine" || k === "lily_pad") return 0x7fd44c;
+    if (
+      k.includes("grass") ||
+      k.includes("fern") ||
+      k === "sugar_cane" ||
+      k === "bush" ||
+      k === "wildflowers" ||
+      k === "pink_petals" ||
+      k === "bamboo_sapling" ||
+      k.includes("stem")
+    ) {
+      return 0x9be35b;
+    }
+    if (k.includes("redstone_wire")) return 0xff4b4b;
     return 0xffffff;
   }
 
-  function materialsFor(name) {
-    const key = `${texturesEnabled ? "tex" : "flat"}:${name}`;
-    if (materialCache.has(key)) return materialCache.get(key);
+  function resolveBlockStateKey(rawKey) {
+    const bs = window.BLOCK_STATES;
+    if (!bs) return null;
+    if (bs[rawKey]) return rawKey;
+    if (rawKey.includes("poplar_leaves")) return "oak_leaves";
+    if (rawKey === "poplar_log" || rawKey === "stripped_poplar_log" || rawKey === "poplar_wood" || rawKey === "stripped_poplar_wood") return "birch_log";
+    if (rawKey.startsWith("poplar_")) return rawKey.replace("poplar_", "birch_");
+    if (rawKey === "potted_poplar_sapling") return "potted_birch_sapling";
+    if (rawKey === "red_shrub") return "fern";
+    if (rawKey === "shelf_mushroom") return "brown_mushroom";
+    if (rawKey.endsWith("_wool_stairs")) return rawKey.replace("_stairs", "");
+    if (rawKey.endsWith("_wool_slab")) return rawKey.replace("_slab", "");
+    if (rawKey.endsWith("_concrete_stairs")) return rawKey.replace("_stairs", "");
+    if (rawKey.endsWith("_concrete_slab")) return rawKey.replace("_slab", "");
+    if (rawKey === "straw_bed") return "yellow_bed";
+    if (rawKey.includes("sulfur")) return "sandstone";
+    return null;
+  }
 
-    let materials = null;
-    if (texturesEnabled && atlasTexture?.image && window.BLOCK_STATES) {
-      const blockKey = name.replace(/^minecraft:/, "");
-      const variant = firstVariant(window.BLOCK_STATES[blockKey]);
-      const model = variant?.model;
-      const element = model?.elements?.find(e => e.from && e.to && e.faces);
-      if (element) {
-        const order = ["east", "west", "up", "down", "south", "north"];
-        materials = order.map(face => {
-          const uv = textureForFace(model, element, face);
-          if (!uv || !Number.isFinite(uv.u) || !Number.isFinite(uv.su)) return null;
-          const tex = atlasTexture.clone();
-          tex.flipY = true;
-          tex.magFilter = THREE.NearestFilter;
-          tex.minFilter = THREE.NearestMipmapNearestFilter;
-          if ("colorSpace" in tex) tex.colorSpace = THREE.SRGBColorSpace;
-          tex.offset.set(uv.u, uv.v);
-          tex.repeat.set(uv.su, uv.sv);
-          tex.needsUpdate = true;
-          const material = new THREE.MeshLambertMaterial({
-            map: tex,
-            color: tintFor(name, face, element.faces?.[face]?.tintindex),
-          });
-          material.userData.cached = true;
-          return material;
-        });
-        if (materials.some(m => !m)) materials = null;
+  function pushFace(buffers, faceName, bounds, tex, tintHex, faceRotDeg, elementRot, variantRot) {
+    const [x0, y0, z0, x1, y1, z1] = bounds;
+    let corners;
+    let nx = 0, ny = 0, nz = 0;
+
+    switch (faceName) {
+      case "north":
+        nx = 0; ny = 0; nz = -1;
+        corners = [
+          [x1, y1, z0],
+          [x0, y1, z0],
+          [x0, y0, z0],
+          [x1, y0, z0],
+        ];
+        break;
+      case "south":
+        nx = 0; ny = 0; nz = 1;
+        corners = [
+          [x0, y1, z1],
+          [x1, y1, z1],
+          [x1, y0, z1],
+          [x0, y0, z1],
+        ];
+        break;
+      case "east":
+        nx = 1; ny = 0; nz = 0;
+        corners = [
+          [x1, y1, z1],
+          [x1, y1, z0],
+          [x1, y0, z0],
+          [x1, y0, z1],
+        ];
+        break;
+      case "west":
+        nx = -1; ny = 0; nz = 0;
+        corners = [
+          [x0, y1, z0],
+          [x0, y1, z1],
+          [x0, y0, z1],
+          [x0, y0, z0],
+        ];
+        break;
+      case "up":
+        nx = 0; ny = 1; nz = 0;
+        corners = [
+          [x0, y1, z0],
+          [x1, y1, z0],
+          [x1, y1, z1],
+          [x0, y1, z1],
+        ];
+        break;
+      case "down":
+        nx = 0; ny = -1; nz = 0;
+        corners = [
+          [x0, y0, z1],
+          [x1, y0, z1],
+          [x1, y0, z0],
+          [x0, y0, z0],
+        ];
+        break;
+      default:
+        return;
+    }
+
+    const u0 = tex.u;
+    const v0 = tex.v;
+    const u1 = tex.u + tex.su;
+    const v1 = tex.v + tex.sv;
+    let uvs = [
+      [u0, v0],
+      [u1, v0],
+      [u1, v1],
+      [u0, v1],
+    ];
+    if (faceRotDeg) {
+      const steps = (((faceRotDeg / 90) | 0) % 4 + 4) % 4;
+      for (let s = 0; s < steps; s++) {
+        uvs = [uvs[3], uvs[0], uvs[1], uvs[2]];
       }
     }
 
-    if (!materials) {
-      const single = new THREE.MeshLambertMaterial({ color: colorFor(name) });
-      single.userData.cached = true;
-      materials = [single, single, single, single, single, single];
+    const normalVec = new THREE.Vector3(nx, ny, nz);
+    const pt = new THREE.Vector3();
+
+    const transformPoint = (p) => {
+      pt.set(p[0], p[1], p[2]);
+      if (elementRot && elementRot.angle) {
+        const ox = ((elementRot.origin?.[0] ?? 8) / 16) - 0.5;
+        const oy = ((elementRot.origin?.[1] ?? 8) / 16) - 0.5;
+        const oz = ((elementRot.origin?.[2] ?? 8) / 16) - 0.5;
+        pt.x -= ox; pt.y -= oy; pt.z -= oz;
+        const rad = THREE.MathUtils.degToRad(elementRot.angle);
+        if (elementRot.rescale) {
+          const scale = 1 / Math.cos(Math.abs(rad));
+          if (elementRot.axis === "x") { pt.y *= scale; pt.z *= scale; }
+          else if (elementRot.axis === "y") { pt.x *= scale; pt.z *= scale; }
+          else if (elementRot.axis === "z") { pt.x *= scale; pt.y *= scale; }
+        }
+        const axis = elementRot.axis === "x"
+          ? new THREE.Vector3(1, 0, 0)
+          : elementRot.axis === "z"
+            ? new THREE.Vector3(0, 0, 1)
+            : new THREE.Vector3(0, 1, 0);
+        pt.applyAxisAngle(axis, rad);
+        pt.x += ox; pt.y += oy; pt.z += oz;
+      }
+      if (variantRot?.x) pt.applyAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(-variantRot.x));
+      if (variantRot?.y) pt.applyAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(-variantRot.y));
+      return [pt.x, pt.y, pt.z];
+    };
+
+    if (elementRot && elementRot.angle) {
+      const axis = elementRot.axis === "x"
+        ? new THREE.Vector3(1, 0, 0)
+        : elementRot.axis === "z"
+          ? new THREE.Vector3(0, 0, 1)
+          : new THREE.Vector3(0, 1, 0);
+      normalVec.applyAxisAngle(axis, THREE.MathUtils.degToRad(elementRot.angle)).normalize();
+    }
+    if (variantRot?.x) normalVec.applyAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(-variantRot.x));
+    if (variantRot?.y) normalVec.applyAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(-variantRot.y));
+    normalVec.normalize();
+
+    const c = new THREE.Color(tintHex);
+    const transformed = corners.map(transformPoint);
+    const baseVertex = buffers.positions.length / 3;
+
+    for (let i = 0; i < 4; i++) {
+      buffers.positions.push(transformed[i][0], transformed[i][1], transformed[i][2]);
+      buffers.normals.push(normalVec.x, normalVec.y, normalVec.z);
+      buffers.uvs.push(uvs[i][0], uvs[i][1]);
+      buffers.colors.push(c.r, c.g, c.b);
+    }
+    buffers.indices.push(
+      baseVertex, baseVertex + 3, baseVertex + 2,
+      baseVertex, baseVertex + 2, baseVertex + 1
+    );
+  }
+
+  function geometryFor(name) {
+    if (!texturesEnabled || !window.BLOCK_STATES) return boxGeometry;
+    if (geometryCache.has(name)) return geometryCache.get(name);
+
+    const rawKey = name.replace(/^minecraft:/, "");
+    const blockKey = resolveBlockStateKey(rawKey) || rawKey;
+    const variant = firstVariant(window.BLOCK_STATES[blockKey]);
+    const model = variant?.model;
+    if (!model) {
+      geometryCache.set(name, boxGeometry);
+      return boxGeometry;
     }
 
-    materialCache.set(key, materials);
-    return materials;
+    const buffers = { positions: [], normals: [], uvs: [], colors: [], indices: [] };
+    const variantRot = (variant.x || variant.y) ? { x: variant.x || 0, y: variant.y || 0 } : null;
+    const elements = Array.isArray(model.elements) ? model.elements : [];
+    const seenFullCube = new Set();
+
+    if (elements.length > 0) {
+      for (const el of elements) {
+        if (!el.from || !el.to || !el.faces) continue;
+        let x0 = el.from[0] / 16 - 0.5;
+        let y0 = el.from[1] / 16 - 0.5;
+        let z0 = el.from[2] / 16 - 0.5;
+        let x1 = el.to[0] / 16 - 0.5;
+        let y1 = el.to[1] / 16 - 0.5;
+        let z1 = el.to[2] / 16 - 0.5;
+
+        const key = `${el.from.join(",")}:${el.to.join(",")}`;
+        if (seenFullCube.has(key)) {
+          const pad = 0.002;
+          x0 -= pad; y0 -= pad; z0 -= pad;
+          x1 += pad; y1 += pad; z1 += pad;
+        }
+        seenFullCube.add(key);
+
+        for (const [faceName, face] of Object.entries(el.faces)) {
+          const tex = face?.texture;
+          if (!tex || !Number.isFinite(tex.u) || !Number.isFinite(tex.su)) continue;
+          const tint = tintFor(name, face.tintindex);
+          pushFace(buffers, faceName, [x0, y0, z0, x1, y1, z1], tex, tint, face.rotation || 0, el.rotation || null, variantRot);
+        }
+      }
+    } else {
+      const tex =
+        model.textures?.all ||
+        model.textures?.side ||
+        model.textures?.top ||
+        model.textures?.particle;
+      if (tex && Number.isFinite(tex.u)) {
+        const isFluid = blockKey === "water" || blockKey === "lava" || blockKey === "bubble_column";
+        const isChest = blockKey.includes("chest");
+        const bounds = isFluid
+          ? [-0.5, -0.5, -0.5, 0.5, 0.375, 0.5]
+          : isChest
+            ? [-0.4375, -0.5, -0.4375, 0.4375, 0.375, 0.4375]
+            : [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5];
+        const tint = blockKey === "water" || blockKey === "bubble_column" ? 0x3f76e4 : 0xffffff;
+        for (const faceName of ["north", "south", "east", "west", "up", "down"]) {
+          pushFace(buffers, faceName, bounds, tex, tint, 0, null, null);
+        }
+      }
+    }
+
+    if (buffers.positions.length === 0) {
+      geometryCache.set(name, boxGeometry);
+      return boxGeometry;
+    }
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.Float32BufferAttribute(buffers.positions, 3));
+    geom.setAttribute("normal", new THREE.Float32BufferAttribute(buffers.normals, 3));
+    geom.setAttribute("uv", new THREE.Float32BufferAttribute(buffers.uvs, 2));
+    geom.setAttribute("color", new THREE.Float32BufferAttribute(buffers.colors, 3));
+    geom.setIndex(buffers.indices);
+    geom.computeBoundingSphere();
+
+    geometryCache.set(name, geom);
+    return geom;
+  }
+
+  function materialsFor(name, geom) {
+    if (texturesEnabled && opaqueAtlasMaterial && translucentAtlasMaterial && geom !== boxGeometry) {
+      return isTranslucentBlock(name) ? translucentAtlasMaterial : opaqueAtlasMaterial;
+    }
+
+    const key = `flat:${name}`;
+    if (materialCache.has(key)) return materialCache.get(key);
+    const translucent = isTranslucentBlock(name);
+    const mat = new THREE.MeshLambertMaterial({
+      color: colorFor(name),
+      transparent: translucent,
+      opacity: translucent ? 0.72 : 1.0,
+      depthWrite: !translucent,
+    });
+    mat.userData.cached = true;
+    materialCache.set(key, mat);
+    return mat;
+  }
+
+  // --- Steve Skin Geometry Builder (64x64 Minecraft player UV layout) ---
+  function makeSkinBox(material, wPx, hPx, dPx, tx, ty, inflate = 0) {
+    const PX = 1.8 / 32; // 32 px tall = 1.80 blocks
+    const hw = (wPx * PX) / 2 + inflate;
+    const hh = (hPx * PX) / 2 + inflate;
+    const hd = (dPx * PX) / 2 + inflate;
+
+    const uvBox = (x, y, w, h) => ({
+      u: x / 64,
+      v: y / 64,
+      su: w / 64,
+      sv: h / 64,
+    });
+
+    const buffers = { positions: [], normals: [], uvs: [], colors: [], indices: [] };
+    const bounds = [-hw, -hh, -hd, hw, hh, hd];
+    // Facing -Z (north): north = front, south = back, east (+X) = Steve's right side, west (-X) = Steve's left side
+    pushFace(buffers, "north", bounds, uvBox(tx + dPx, ty + dPx, wPx, hPx), 0xffffff, 0, null, null);
+    pushFace(buffers, "south", bounds, uvBox(tx + dPx + wPx + dPx, ty + dPx, wPx, hPx), 0xffffff, 0, null, null);
+    pushFace(buffers, "east", bounds, uvBox(tx, ty + dPx, dPx, hPx), 0xffffff, 0, null, null);
+    pushFace(buffers, "west", bounds, uvBox(tx + dPx + wPx, ty + dPx, dPx, hPx), 0xffffff, 0, null, null);
+    pushFace(buffers, "up", bounds, uvBox(tx + dPx, ty, wPx, dPx), 0xffffff, 0, null, null);
+    pushFace(buffers, "down", bounds, uvBox(tx + dPx + wPx, ty, wPx, dPx), 0xffffff, 0, null, null);
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.Float32BufferAttribute(buffers.positions, 3));
+    geom.setAttribute("normal", new THREE.Float32BufferAttribute(buffers.normals, 3));
+    geom.setAttribute("uv", new THREE.Float32BufferAttribute(buffers.uvs, 2));
+    geom.setAttribute("color", new THREE.Float32BufferAttribute(buffers.colors, 3));
+    geom.setIndex(buffers.indices);
+    return new THREE.Mesh(geom, material);
+  }
+
+  function makeBotMarker() {
+    const PX = 1.8 / 32;
+    const group = new THREE.Group();
+    const character = new THREE.Group();
+
+    const skinTex = new THREE.TextureLoader().load("assets/steve.png");
+    skinTex.flipY = false;
+    skinTex.magFilter = THREE.NearestFilter;
+    skinTex.minFilter = THREE.NearestFilter;
+    skinTex.generateMipmaps = false;
+    if ("colorSpace" in skinTex) skinTex.colorSpace = THREE.SRGBColorSpace;
+
+    const skinMat = new THREE.MeshLambertMaterial({
+      map: skinTex,
+      vertexColors: true,
+      alphaTest: 0.5,
+      side: THREE.DoubleSide,
+    });
+    skinMat.userData.cached = true;
+
+    // Head (8x8x8) + outer hat layer (32, 0), pivot at neck y = 24*PX
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 24 * PX, 0);
+    const headMesh = makeSkinBox(skinMat, 8, 8, 8, 0, 0, 0);
+    headMesh.position.set(0, 4 * PX, 0);
+    const hatMesh = makeSkinBox(skinMat, 8, 8, 8, 32, 0, 0.014);
+    hatMesh.position.set(0, 4 * PX, 0);
+    headPivot.add(headMesh, hatMesh);
+
+    // Torso (8x12x4), y = 12..24*PX
+    const torso = makeSkinBox(skinMat, 8, 12, 4, 16, 16, 0);
+    torso.position.set(0, 18 * PX, 0);
+
+    // Arms (4x12x4), pivot at shoulder y = 22*PX
+    const rightArmPivot = new THREE.Group();
+    rightArmPivot.position.set(6 * PX, 22 * PX, 0);
+    const rightArm = makeSkinBox(skinMat, 4, 12, 4, 40, 16, 0);
+    rightArm.position.set(0, -4 * PX, 0);
+    rightArmPivot.add(rightArm);
+
+    const leftArmPivot = new THREE.Group();
+    leftArmPivot.position.set(-6 * PX, 22 * PX, 0);
+    const leftArm = makeSkinBox(skinMat, 4, 12, 4, 32, 48, 0);
+    leftArm.position.set(0, -4 * PX, 0);
+    leftArmPivot.add(leftArm);
+
+    // Legs (4x12x4), pivot at hip y = 12*PX
+    const rightLegPivot = new THREE.Group();
+    rightLegPivot.position.set(2 * PX, 12 * PX, 0);
+    const rightLeg = makeSkinBox(skinMat, 4, 12, 4, 0, 16, 0);
+    rightLeg.position.set(0, -6 * PX, 0);
+    rightLegPivot.add(rightLeg);
+
+    const leftLegPivot = new THREE.Group();
+    leftLegPivot.position.set(-2 * PX, 12 * PX, 0);
+    const leftLeg = makeSkinBox(skinMat, 4, 12, 4, 16, 48, 0);
+    leftLeg.position.set(0, -6 * PX, 0);
+    leftLegPivot.add(leftLeg);
+
+    character.add(headPivot, torso, rightArmPivot, leftArmPivot, rightLegPivot, leftLegPivot);
+    group.add(character);
+
+    // Floating Nametag + Health + Food Bar Sprite above Steve's head
+    statusCanvas = document.createElement("canvas");
+    statusCanvas.width = 360;
+    statusCanvas.height = 84;
+    statusCtx = statusCanvas.getContext("2d");
+    statusTexture = new THREE.CanvasTexture(statusCanvas);
+    statusTexture.magFilter = THREE.NearestFilter;
+    statusTexture.minFilter = THREE.NearestFilter;
+    statusTexture.generateMipmaps = false;
+    if ("colorSpace" in statusTexture) statusTexture.colorSpace = THREE.SRGBColorSpace;
+
+    const spriteMat = new THREE.SpriteMaterial({
+      map: statusTexture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    spriteMat.userData.cached = true;
+    const statusSprite = new THREE.Sprite(spriteMat);
+    statusSprite.position.set(0, 2.38, 0);
+    statusSprite.scale.set(2.45, 0.57, 1);
+    statusSprite.renderOrder = 10;
+    group.add(statusSprite);
+
+    steveParts = {
+      character,
+      headPivot,
+      rightArmPivot,
+      leftArmPivot,
+      rightLegPivot,
+      leftLegPivot,
+    };
+
+    loadHudIcons();
+    updateStatusSprite("JaxBot", 20, 20);
+    group.visible = false;
+    return group;
+  }
+
+  function loadHudIcons() {
+    const names = ["heart_empty", "heart_full", "heart_half", "food_empty", "food_full", "food_half"];
+    let loaded = 0;
+    for (const n of names) {
+      const img = new Image();
+      img.onload = () => {
+        loaded++;
+        if (loaded === names.length) {
+          hudIconsReady = true;
+          lastStatusKey = "";
+          const bot = window.WORLD_STATE?.bot;
+          if (bot) updateStatusSprite(bot.name || "JaxBot", bot.health ?? 20, bot.food ?? 20);
+        }
+      };
+      img.src = `assets/hud/${n}.png`;
+      hudIcons[n] = img;
+    }
+  }
+
+  function drawFallbackHeart(ctx, x, y, size, state) {
+    ctx.fillStyle = "#1a0a0d";
+    ctx.fillRect(x + 2, y + 2, size - 4, size - 4);
+    if (state === 0) return;
+    ctx.fillStyle = "#e83434";
+    const w = state === 1 ? Math.floor((size - 4) / 2) : size - 4;
+    ctx.fillRect(x + 2, y + 2, w, size - 5);
+  }
+
+  function drawFallbackFood(ctx, x, y, size, state) {
+    ctx.fillStyle = "#1c120a";
+    ctx.fillRect(x + 2, y + 2, size - 4, size - 4);
+    if (state === 0) return;
+    ctx.fillStyle = "#c97b36";
+    const w = state === 1 ? Math.floor((size - 4) / 2) : size - 4;
+    ctx.fillRect(x + 2, y + 2, w, size - 5);
+  }
+
+  function updateStatusSprite(name, health, food) {
+    if (!statusCtx || !statusTexture) return;
+    const hVal = Math.max(0, Math.min(20, Math.round(health ?? 20)));
+    const fVal = Math.max(0, Math.min(20, Math.round(food ?? 20)));
+    const key = `${name}:${hVal}:${fVal}:${hudIconsReady}`;
+    if (key === lastStatusKey) return;
+    lastStatusKey = key;
+
+    const w = statusCanvas.width;
+    const h = statusCanvas.height;
+    const ctx = statusCtx;
+    ctx.clearRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = false;
+
+    // Translucent dark HUD backdrop
+    ctx.fillStyle = "rgba(10, 14, 24, 0.78)";
+    ctx.fillRect(4, 4, w - 8, h - 8);
+    ctx.strokeStyle = "rgba(120, 155, 220, 0.45)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+
+    // Nametag + numeric readout
+    ctx.font = "bold 17px ui-monospace, Consolas, monospace";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#f2f6ff";
+    ctx.textAlign = "left";
+    ctx.fillText(name || "JaxBot", 16, 12);
+
+    ctx.font = "bold 14px ui-monospace, Consolas, monospace";
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#ff7b7b";
+    ctx.fillText(`${hVal}/20`, w / 2 - 10, 14);
+    ctx.fillStyle = "#e6a45c";
+    ctx.fillText(`${fVal}/20`, w - 16, 14);
+
+    // 10 Hearts (left) + 10 Food drumsticks (right)
+    const iconSize = 15;
+    const step = 15.5;
+    const heartsStartX = 14;
+    const barY = 44;
+
+    for (let i = 0; i < 10; i++) {
+      const hx = Math.round(heartsStartX + i * step);
+      const pts = hVal - i * 2;
+      const state = pts >= 2 ? 2 : pts === 1 ? 1 : 0;
+      if (hudIconsReady) {
+        ctx.drawImage(hudIcons.heart_empty, hx, barY, iconSize, iconSize);
+        if (state === 2) ctx.drawImage(hudIcons.heart_full, hx, barY, iconSize, iconSize);
+        else if (state === 1) ctx.drawImage(hudIcons.heart_half, hx, barY, iconSize, iconSize);
+      } else {
+        drawFallbackHeart(ctx, hx, barY, iconSize, state);
+      }
+    }
+
+    const foodStartX = w - 14 - 9 * step - iconSize;
+    for (let i = 0; i < 10; i++) {
+      const fx = Math.round(foodStartX + i * step);
+      const pts = fVal - i * 2;
+      const state = pts >= 2 ? 2 : pts === 1 ? 1 : 0;
+      if (hudIconsReady) {
+        ctx.drawImage(hudIcons.food_empty, fx, barY, iconSize, iconSize);
+        if (state === 2) ctx.drawImage(hudIcons.food_full, fx, barY, iconSize, iconSize);
+        else if (state === 1) ctx.drawImage(hudIcons.food_half, fx, barY, iconSize, iconSize);
+      } else {
+        drawFallbackFood(ctx, fx, barY, iconSize, state);
+      }
+    }
+
+    statusTexture.needsUpdate = true;
   }
 
   function init() {
     atlasTexture = new THREE.TextureLoader().load("assets/textures.png", () => {
-      materialCache.clear();
+      atlasTexture.flipY = false;
+      atlasTexture.magFilter = THREE.NearestFilter;
+      atlasTexture.minFilter = THREE.NearestFilter;
+      atlasTexture.generateMipmaps = false;
+      if ("colorSpace" in atlasTexture) atlasTexture.colorSpace = THREE.SRGBColorSpace;
+      atlasTexture.needsUpdate = true;
+
+      opaqueAtlasMaterial = new THREE.MeshLambertMaterial({
+        map: atlasTexture,
+        vertexColors: true,
+        alphaTest: 0.5,
+        side: THREE.DoubleSide,
+      });
+      opaqueAtlasMaterial.userData.cached = true;
+
+      translucentAtlasMaterial = new THREE.MeshLambertMaterial({
+        map: atlasTexture,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.75,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      translucentAtlasMaterial.userData.cached = true;
+
+      geometryCache.clear();
       lastUpdated = -1;
       loadSnapshot();
     });
-    atlasTexture.flipY = true;
+    atlasTexture.flipY = false;
     atlasTexture.magFilter = THREE.NearestFilter;
-    atlasTexture.minFilter = THREE.NearestMipmapNearestFilter;
+    atlasTexture.minFilter = THREE.NearestFilter;
+    atlasTexture.generateMipmaps = false;
     if ("colorSpace" in atlasTexture) atlasTexture.colorSpace = THREE.SRGBColorSpace;
 
     scene = new THREE.Scene();
@@ -202,15 +724,14 @@
     renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.setSize(canvasHost.clientWidth, canvasHost.clientHeight);
+    if ("outputColorSpace" in renderer) renderer.outputColorSpace = THREE.SRGBColorSpace;
     canvasHost.appendChild(renderer.domElement);
 
-    // Daylight: warm sun from above, cool sky fill from the dome, faint
-    // ground bounce so block undersides are not pitch black.
-    const sun = new THREE.DirectionalLight(0xfff3d6, 1.35);
+    const sun = new THREE.DirectionalLight(0xfff6e0, 1.35);
     sun.position.set(80, 160, 60);
     scene.add(sun);
-    scene.add(new THREE.HemisphereLight(0xbfd9ff, 0x5a4a3a, 0.55));
-    scene.add(new THREE.AmbientLight(0xffffff, 0.22));
+    scene.add(new THREE.HemisphereLight(0xdff2ff, 0x8ea878, 0.85));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.45));
 
     const grid = new THREE.GridHelper(512, 32, 0x3b4a70, 0x1d2540);
     grid.position.y = -0.5;
@@ -220,13 +741,6 @@
     lineGroup = new THREE.Group();
     botGroup = makeBotMarker();
     scene.add(worldGroup, lineGroup, botGroup);
-
-    window.__WORLD_VIEWER_DEBUG__ = {
-      materials: materialCache,
-      atlas: atlasTexture,
-      groups: new Map(),
-      get mode() { return texturesEnabled ? "textured" : "flat"; },
-    };
 
     bindControls();
     window.addEventListener("resize", onResize);
@@ -248,54 +762,12 @@
     document.getElementById("btn-fp")?.addEventListener("click", e => {
       firstPerson = !firstPerson;
       e.currentTarget.textContent = firstPerson ? "Third person" : "First person";
-      if (botGroup.visible) focusBot();
+      if (botGroup.visible || firstPerson) focusBot();
     });
 
     loadSnapshot();
     setInterval(loadSnapshot, 1500);
     animate();
-  }
-
-  function makeBotMarker() {
-    const group = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.35, 0.35, 1.5, 12),
-      new THREE.MeshBasicMaterial({ color: 0x63e6ff })
-    );
-    body.position.y = 0.9;
-    const head = new THREE.Mesh(
-      new THREE.BoxGeometry(0.75, 0.75, 0.75),
-      new THREE.MeshBasicMaterial({ color: 0x9af4ff })
-    );
-    head.position.y = 2.0;
-    const nose = new THREE.Mesh(
-      new THREE.ConeGeometry(0.28, 0.9, 4),
-      new THREE.MeshBasicMaterial({ color: 0xffb86c })
-    );
-    nose.rotation.x = Math.PI / 2;
-    nose.position.set(0, 1.5, -0.85);
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(1.4, 0.06, 8, 32),
-      new THREE.MeshBasicMaterial({ color: 0x63e6ff, transparent: true, opacity: 0.75 })
-    );
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.08;
-    const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.18, 0.18, 48, 8),
-      new THREE.MeshBasicMaterial({ color: 0x63e6ff, transparent: true, opacity: 0.45 })
-    );
-    beam.position.y = 24;
-    const beacon = new THREE.Mesh(
-      new THREE.SphereGeometry(1.1, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0xa5f3ff })
-    );
-    beacon.position.y = 48;
-    const avatar = new THREE.Group();
-    avatar.add(body, head, nose, ring);
-    avatar.scale.setScalar(2.2);
-    group.add(avatar, beam, beacon);
-    group.visible = false;
-    return group;
   }
 
   function bindControls() {
@@ -351,17 +823,20 @@
     if (keys.has("ShiftLeft") || keys.has("ShiftRight") || keys.has("KeyQ")) move.y -= 1;
     if (move.lengthSq() > 0) camera.position.addScaledVector(move.normalize(), flySpeed * dt);
 
+    if (steveParts && botGroup.visible) {
+      walkEnergy = Math.max(0, walkEnergy - dt * 2.5);
+      walkPhase += dt * (2.2 + walkEnergy * 9.0);
+      const swing = Math.sin(walkPhase) * (0.04 + walkEnergy * 0.55);
+      steveParts.rightArmPivot.rotation.x = swing;
+      steveParts.leftArmPivot.rotation.x = -swing;
+      steveParts.rightLegPivot.rotation.x = -swing;
+      steveParts.leftLegPivot.rotation.x = swing;
+    }
+
     camera.rotation.y = yaw;
     camera.rotation.x = pitch;
 
     renderer.render(scene, camera);
-    frames++;
-    const now = performance.now();
-    if (now - fpsTime > 1000) {
-      fps = Math.round((frames * 1000) / (now - fpsTime));
-      frames = 0; fpsTime = now;
-      if (hud.fps) hud.fps.textContent = `${fps} fps · ${flySpeed.toFixed(0)} u/s`;
-    }
   }
 
   function loadSnapshot() {
@@ -369,10 +844,14 @@
     const script = document.createElement("script");
     script.id = "world-state-script";
     script.src = `world_state.js?t=${Date.now()}`;
-    script.onload = () => {
+    const apply = () => {
       if (window.WORLD_STATE) applySnapshot(window.WORLD_STATE);
     };
+    script.onload = apply;
     document.head.appendChild(script);
+    // On file:// the load event can beat the script body; retry once after it lands.
+    clearTimeout(snapshotRetry);
+    snapshotRetry = setTimeout(apply, 300);
   }
 
   function clearGroup(group) {
@@ -398,7 +877,6 @@
     const bot = data.bot || null;
     const cutoff = cutaway && bot ? Math.floor(bot.y) + 2 : Infinity;
     const instances = new Map();
-    blockCount = 0;
 
     for (const chunk of data.chunks || []) {
       for (const layer of chunk.layers || []) {
@@ -419,7 +897,6 @@
             chunk.z * 16 + localZ + 0.5
           );
           instances.get(name).push(matrix);
-          blockCount++;
         }
       }
 
@@ -432,50 +909,50 @@
       lineGroup.add(edges);
     }
 
-    if (window.__WORLD_VIEWER_DEBUG__) window.__WORLD_VIEWER_DEBUG__.groups = instances;
+    const opaqueNames = [];
+    const translucentNames = [];
+    for (const name of instances.keys()) {
+      if (isTranslucentBlock(name)) translucentNames.push(name);
+      else opaqueNames.push(name);
+    }
 
-    for (const [name, matrices] of instances) {
-      const mesh = new THREE.InstancedMesh(
-        boxGeometry,
-        materialsFor(name),
-        matrices.length
-      );
+    for (const name of [...opaqueNames, ...translucentNames]) {
+      const matrices = instances.get(name);
+      const geom = geometryFor(name);
+      const mat = materialsFor(name, geom);
+      const mesh = new THREE.InstancedMesh(geom, mat, matrices.length);
+      mesh.renderOrder = isTranslucentBlock(name) ? 2 : 0;
       matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
       mesh.instanceMatrix.needsUpdate = true;
       worldGroup.add(mesh);
     }
 
     if (bot) {
+      if (lastBotPos && Math.hypot(bot.x - lastBotPos.x, bot.z - lastBotPos.z) > 0.05) {
+        walkEnergy = 1;
+      }
+      lastBotPos = { x: bot.x, y: bot.y, z: bot.z };
+
       botGroup.visible = !firstPerson;
       botGroup.position.set(bot.x, bot.y, bot.z);
-      botGroup.rotation.y = THREE.MathUtils.degToRad(-(bot.yaw || 0));
+      if (steveParts) {
+        steveParts.character.rotation.y = THREE.MathUtils.degToRad(bot.yaw || 0);
+        steveParts.headPivot.rotation.x = THREE.MathUtils.degToRad(-(bot.pitch || 0));
+      }
+      updateStatusSprite(bot.name || "JaxBot", bot.health ?? 20, bot.food ?? 20);
+
       if (!framed) {
         framed = true;
-        camera.position.set(bot.x + 32, bot.y + 24, bot.z + 32);
-        aimAt(new THREE.Vector3(bot.x, bot.y + 2, bot.z));
+        camera.position.set(bot.x + 8, bot.y + 5.5, bot.z + 8);
+        aimAt(new THREE.Vector3(bot.x, bot.y + 1.4, bot.z));
       }
       if (firstPerson) {
         camera.position.set(bot.x, bot.y + 1.62, bot.z);
         yaw = THREE.MathUtils.degToRad(bot.yaw || 0);
         pitch = THREE.MathUtils.degToRad(-(bot.pitch || 0));
       }
-      if (hud.coords) hud.coords.textContent = `${bot.x.toFixed(1)}, ${bot.y.toFixed(1)}, ${bot.z.toFixed(1)}`;
     } else {
       botGroup.visible = false;
-      if (hud.coords) hud.coords.textContent = "—";
-    }
-
-    if (hud.status) {
-      const online = data.status === "online";
-      hud.status.textContent = online ? "LIVE" : (data.status || "WAITING");
-      hud.status.className = online ? "badge live" : "badge";
-    }
-    if (hud.chunks) hud.chunks.textContent = String(data.chunk_count ?? (data.chunks || []).length);
-    if (hud.blocks) hud.blocks.textContent = blockCount.toLocaleString();
-    if (hud.world) hud.world.textContent = data.world || "—";
-    if (hud.updated) {
-      const t = data.updated ? new Date(data.updated * 1000).toLocaleTimeString() : "—";
-      hud.updated.textContent = t;
     }
   }
 
@@ -493,16 +970,16 @@
   }
 
   function focusBot() {
-    if (!botGroup.visible) return;
     const p = botGroup.position;
     if (firstPerson) {
       camera.position.set(p.x, p.y + 1.62, p.z);
-      yaw = botGroup.rotation.y;
+      yaw = steveParts ? steveParts.character.rotation.y : 0;
       pitch = 0;
     } else {
-      camera.position.set(p.x + 32, p.y + 24, p.z + 32);
-      aimAt(new THREE.Vector3(p.x, p.y + 2, p.z));
+      camera.position.set(p.x + 8, p.y + 5.5, p.z + 8);
+      aimAt(new THREE.Vector3(p.x, p.y + 1.4, p.z));
     }
+    botGroup.visible = !firstPerson;
   }
 
   function topView() {

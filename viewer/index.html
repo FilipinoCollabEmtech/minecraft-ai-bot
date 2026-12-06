@@ -10,57 +10,21 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #080b14; color: #e6ebf5; font: 13px/1.5 system-ui, "Segoe UI", sans-serif; }
   #viewport { position: fixed; inset: 0; }
   #viewport canvas { display: block; }
-  .hud { position: fixed; pointer-events: none; z-index: 5; }
-  .panel { background: rgba(12, 18, 34, .78); border: 1px solid rgba(120, 150, 220, .22); border-radius: 12px; padding: 12px 14px; backdrop-filter: blur(10px); }
-  #top-left { top: 16px; left: 16px; width: 258px; }
-  #top-right { top: 16px; right: 16px; display: flex; gap: 6px; pointer-events: auto; }
-  #bottom-left { bottom: 16px; left: 16px; width: 320px; }
-  .title { font-size: 15px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-  .title span { color: #63e6ff; }
-  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; border: 1px solid #394764; color: #8b97ad; font-size: 10px; font-weight: 800; letter-spacing: 1px; }
-  .badge.live { color: #7ee787; border-color: rgba(126, 231, 135, .5); background: rgba(126, 231, 135, .1); }
-  .kv { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; font-size: 12px; }
-  .kv span:first-child { color: #8b97ad; }
-  .mono { font-family: ui-monospace, Consolas, monospace; }
-  .sep { height: 1px; background: rgba(120, 150, 220, .18); margin: 8px 0; }
-  .help { color: #8b97ad; font-size: 11px; }
-  .help b { color: #dce6f7; }
-  button { border: 1px solid rgba(120, 150, 220, .3); background: rgba(12, 18, 34, .82); color: #dce6f7; border-radius: 9px; padding: 7px 10px; cursor: pointer; font: inherit; }
+  #controls { position: fixed; top: 14px; right: 14px; display: flex; gap: 6px; z-index: 5; }
+  button { border: 1px solid rgba(120, 150, 220, .3); background: rgba(12, 18, 34, .55); color: #dce6f7; border-radius: 9px; padding: 7px 10px; cursor: pointer; font: inherit; backdrop-filter: blur(6px); }
   button:hover { border-color: #63e6ff; color: #63e6ff; }
 </style>
 </head>
 <body>
 <div id="viewport"></div>
 
-<div class="hud" id="top-left">
-  <div class="panel">
-    <div class="title">◈ <span>World Viewer</span></div>
-    <div class="kv"><span>Status</span><span class="badge" id="hud-status">WAITING</span></div>
-    <div class="kv"><span>World</span><span class="mono" id="hud-world">—</span></div>
-    <div class="sep"></div>
-    <div class="kv"><span>Bot XYZ</span><span class="mono" id="hud-coords">—</span></div>
-    <div class="kv"><span>Chunks</span><span class="mono" id="hud-chunks">0</span></div>
-    <div class="kv"><span>Blocks</span><span class="mono" id="hud-blocks">0</span></div>
-    <div class="kv"><span>Updated</span><span class="mono" id="hud-updated">—</span></div>
-    <div class="sep"></div>
-    <div class="kv"><span>Render</span><span class="mono" id="hud-fps">0 fps</span></div>
-  </div>
-</div>
-
-<div class="hud" id="top-right">
+<div id="controls">
   <button id="btn-focus">Focus bot</button>
   <button id="btn-top">Top view</button>
   <button id="btn-cutaway">Cutaway: on</button>
   <button id="btn-textures">Textures: on</button>
   <button id="btn-fp">First person</button>
   <button id="btn-reload">Reload</button>
-</div>
-
-<div class="hud" id="bottom-left">
-  <div class="panel help">
-    <b>Drag</b> look around &nbsp;·&nbsp; <b>WASD</b> fly &nbsp;·&nbsp; <b>Space / Shift</b> up / down<br>
-    <b>Scroll</b> speed &nbsp;·&nbsp; <b>First person</b> rides the bot &nbsp;·&nbsp; wire boxes = loaded chunks
-  </div>
 </div>
 
 <script src="world_state.js"></script>

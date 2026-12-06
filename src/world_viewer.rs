@@ -9,6 +9,8 @@ use azalea::{
     physics::PhysicsSystems,
     ecs::{self as bevy_ecs, prelude::*},
     entity::{LocalEntity, LookDirection, Position},
+    entity::metadata::Health,
+    player::GameProfileComponent,
     world::{WorldName, Worlds},
 };
 use serde_json::json;
@@ -35,14 +37,14 @@ impl Plugin for WorldViewerPlugin {
 fn export_world(
     worlds: Res<Worlds>,
     mut tick: ResMut<ViewerTick>,
-    players: Query<(&WorldName, &Position, Option<&LookDirection>), With<LocalEntity>>,
+    players: Query<(&WorldName, &Position, Option<&LookDirection>, Option<&Health>, Option<&GameProfileComponent>), With<LocalEntity>>,
 ) {
     tick.0 += 1;
     if tick.0 % TICKS_PER_SNAPSHOT != 0 {
         return;
     }
 
-    let Ok((world_name, position, look)) = players.single() else {
+    let Ok((world_name, position, look, health, profile)) = players.single() else {
         return;
     };
     let Some(world_arc) = worlds.get(world_name) else {
@@ -108,6 +110,10 @@ fn export_world(
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
+    let bot_name = profile.map(|p| p.0.name.clone()).unwrap_or_else(|| "JaxBot".to_owned());
+    let bot_health = health.map(|h| h.0 as u32).unwrap_or(20);
+    let bot_food: u32 = 20; // Not exposed by azalea yet
+
     let snapshot = json!({
         "updated": updated,
         "status": "online",
@@ -117,7 +123,10 @@ fn export_world(
             "y": position.y,
             "z": position.z,
             "yaw": yaw,
-            "pitch": pitch
+            "pitch": pitch,
+            "name": bot_name,
+            "health": bot_health,
+            "food": bot_food
         },
         "min_y": min_y,
         "y_min": y_min,

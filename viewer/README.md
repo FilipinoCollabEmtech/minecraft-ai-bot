@@ -18,11 +18,12 @@ Three.js and the Minecraft assets are bundled locally, so the viewer works offli
 
 The rendering approach follows [PrismarineJS/prismarine-viewer](https://github.com/PrismarineJS/prismarine-viewer): a pre-generated texture atlas plus block-state/model data, with instanced textured cubes.
 
-- `assets\textures.png` — 1.21.4 block texture atlas from prismarine-viewer 1.33.0.
-- `assets\blockStates.js` — 1.21.4 block models/UVs from the same package, wrapped as `window.BLOCK_STATES`.
+- `assets\textures.png` — 1024×512 block texture atlas, loaded with `flipY = false` so UV offsets in the model data address it directly.
+- `assets\blockStates.js` — per-block models/UVs wrapped as `window.BLOCK_STATES`.
 - Grass, leaves, water and redstone use the same tint approach prismarine uses: grayscale atlas textures colored at render time.
+- `assets\steve.png` and `assets\hud\` — the player skin and the health/food icons drawn on the nameplate above the bot.
 
-1.21.4 is the closest model version prismarine-viewer supports for 26.3; newer blocks fall back to a flat color.
+Blocks without a model in `blockStates.js` fall back to a flat color.
 
 ## Controls
 
@@ -36,7 +37,7 @@ The rendering approach follows [PrismarineJS/prismarine-viewer](https://github.c
 - **Textures: on/off** — switch between textured and flat-color blocks
 - **First person / Third person** — ride the bot using its exported yaw/pitch, or return to free-fly
 
-The cyan figure with the tall beacon is the bot; the orange cone shows facing direction, and wire boxes are loaded chunk bounds.
+The Steve figure with the nametag, hearts and hunger bar is the bot; wire boxes are loaded chunk bounds.
 
 ## Data flow
 
