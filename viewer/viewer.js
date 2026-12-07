@@ -206,6 +206,19 @@
     return mask;
   }
 
+  /// True when the cell an entity stands in — feet and waist — is solid.
+  function insideSolid(chunks, entity, opaque) {
+    const x = Math.floor(entity.x);
+    const z = Math.floor(entity.z);
+    const feet = Math.floor(entity.y + 0.1);
+    const waist = Math.floor(entity.y + 0.9);
+    for (const y of [feet, waist]) {
+      const id = idAt(chunks, x, y, z);
+      if (id > 0 && opaque[id]) return true;
+    }
+    return false;
+  }
+
   function firstVariant(state) {
     if (!state) return null;
     if (state.variants) {
@@ -725,6 +738,42 @@
   };
 
   const mobTemplates = new Map();
+  const mobTextures = new Map();
+
+  /// A 16x16 noise swatch in the mob's colour, so its body reads as a pixel
+  /// texture instead of a flat box. Deterministic per kind: no shimmer between
+  /// snapshots.
+  function mobTexture(key, baseHex) {
+    const cached = mobTextures.get(key);
+    if (cached) return cached;
+
+    const size = 16;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    const base = new THREE.Color(baseHex);
+    let seed = 2166136261;
+    for (let i = 0; i < key.length; i++) seed = ((seed ^ key.charCodeAt(i)) * 16777619) >>> 0;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const shade = 0.76 + rand() * 0.46;
+        ctx.fillStyle = `rgb(${Math.round(base.r * 255 * shade)},${Math.round(base.g * 255 * shade)},${Math.round(base.b * 255 * shade)})`;
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    if ("colorSpace" in tex) tex.colorSpace = THREE.SRGBColorSpace;
+    mobTextures.set(key, tex);
+    return tex;
+  }
 
   /// Non-player entities get a box sized roughly to the mob, feet on the
   /// ground. Cached and cloned so a snapshot rebuild reuses geometry.
@@ -738,7 +787,8 @@
     const width = small ? 0.3 : wide ? 1.0 : 0.62;
     const height = small ? 0.3 : key === "player" ? 1.8 : key.includes("slime") ? 0.9 : 1.7;
 
-    const mat = new THREE.MeshLambertMaterial({ color: MOB_COLORS[key] ?? colorFor(`minecraft:${key}`) });
+    const color = MOB_COLORS[key] ?? colorFor(`minecraft:${key}`);
+    const mat = new THREE.MeshLambertMaterial({ map: mobTexture(key, color) });
     mat.userData.cached = true;
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, width), mat);
     mesh.position.y = height / 2;
@@ -898,8 +948,13 @@
     atlasTexture = new THREE.TextureLoader().load("assets/textures.png", () => {
       atlasTexture.flipY = false;
       atlasTexture.magFilter = THREE.NearestFilter;
-      atlasTexture.minFilter = THREE.NearestFilter;
-      atlasTexture.generateMipmaps = false;
+      // Mipmaps on: with a nearest minification filter the terrain turned into
+      // white-noise aliasing a few blocks away, which reads as "no texture".
+      // Linear across mip levels trades a little bleed at the atlas tile edges
+      // for stable colour at distance.
+      atlasTexture.minFilter = THREE.NearestMipmapLinearFilter;
+      atlasTexture.generateMipmaps = true;
+      atlasTexture.anisotropy = renderer?.capabilities.getMaxAnisotropy?.() ?? 1;
       if ("colorSpace" in atlasTexture) atlasTexture.colorSpace = THREE.SRGBColorSpace;
       atlasTexture.needsUpdate = true;
 
@@ -927,8 +982,8 @@
     });
     atlasTexture.flipY = false;
     atlasTexture.magFilter = THREE.NearestFilter;
-    atlasTexture.minFilter = THREE.NearestFilter;
-    atlasTexture.generateMipmaps = false;
+    atlasTexture.minFilter = THREE.NearestMipmapLinearFilter;
+    atlasTexture.generateMipmaps = true;
     if ("colorSpace" in atlasTexture) atlasTexture.colorSpace = THREE.SRGBColorSpace;
 
     scene = new THREE.Scene();
@@ -962,6 +1017,16 @@
     scene.add(worldGroup, lineGroup, entityGroup, botGroup);
 
     bindControls();
+    // Debug handle: jump the free camera to a coordinate from the console.
+    window.__viewer = {
+      scene,
+      camera,
+      pose(x, y, z, yawDeg = 0, pitchDeg = 0) {
+        camera.position.set(x, y, z);
+        yaw = THREE.MathUtils.degToRad(yawDeg);
+        pitch = THREE.MathUtils.degToRad(pitchDeg);
+      },
+    };
     window.addEventListener("resize", onResize);
     document.getElementById("btn-focus")?.addEventListener("click", focusBot);
     document.getElementById("btn-top")?.addEventListener("click", topView);
@@ -1189,7 +1254,14 @@
     window.__viewerStats = { hidden, visible: ordered.reduce((n, e) => n + e.count, 0) };
 
     for (const entity of data.entities || []) {
+      // The cutaway hides terrain above the slice, so an entity up there would
+      // float in clear air. Same for anything standing inside what is still
+      // solid rock — that is a cave mob, not something on screen — and for
+      // anything outside the exported slice, which has no ground to stand on.
+      if (cutaway && entity.y > cutoff) continue;
+      if (entity.y + 1 < (data.y_min ?? -Infinity) || entity.y > (data.y_max ?? Infinity) + 1) continue;
       const kind = entity.kind || "minecraft:unknown";
+      if (kind !== "minecraft:player" && insideSolid(chunks, entity, opaque)) continue;
       const marker = kind === "minecraft:player" ? playerMarker(entity.name) : mobMarker(kind);
       marker.position.set(entity.x, entity.y, entity.z);
       if (kind === "minecraft:player") marker.rotation.y = THREE.MathUtils.degToRad(entity.yaw || 0);
