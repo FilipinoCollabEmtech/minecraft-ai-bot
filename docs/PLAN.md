@@ -1,7 +1,7 @@
 # Minecraft AI Bot — Build Agenda
 
 Living plan. Tick phases as they land; append to the progress log at the bottom.
-Last updated: Phase 3 (hands: mine + place).
+Last updated: Phase 3a (hands: mine + place, aim verified), server keeper.
 
 ---
 
@@ -47,7 +47,16 @@ cargo build --release
 - azalea pinned to the workspace rev so `cargo update` cannot move the API:
   `d3f0ed613c07c9dcf6046271a6b721553ac39034` (`0.16.0+mc26.3`, branch `main`).
 - Everything on `D:`; scratch in `D:\Temp`.
-- The server hibernates — wake it in the Acore Hosting panel before live tests.
+- The server hibernates with nobody online. **Two binaries:**
+
+```powershell
+.\target\release\server_joiner.exe   # JaxKeeper — keeps the host awake, ~31 MB
+.\target\release\minecraft_ai_bot.exe # JaxBot — the bot under test
+```
+
+  The keeper boots the host on demand, so it is also the way to wake the server: start it and
+  wait for `keeper: online`. Never run two copies of the same username; `duplicate_login` makes
+  them trade the session forever.
 
 ## 4. Verified azalea API inventory
 
@@ -324,6 +333,26 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   the busy flag.
 - **Block scans are bounded.** `sense::around` caps the radius at 32 (65³ ≈ 275k reads) and results
   at 4096. The woodcutter gets its own wider scan; nothing polls blocks at 10 Hz.
+- **Bots and blocks both sit on `x.5`.** A ray aimed at a block centre from a bot sharing that
+  axis keeps one coordinate constant and runs along the boundary plane between two columns; the
+  pick raycast cannot decide which column it is in and reports nothing. Never aim at a centre.
+- **`is_mining()` is not a start signal.** The `Mining` component is inserted by an event, so it
+  can still read `false` on the tick right after `start_mining`. Waiting on it skipped the wait
+  entirely, ran a second aim while the break was in flight, and reported `mine failed` over a
+  block that broke a second later. Poll the block id — the world is the only thing that says
+  the break happened — and treat "mining was seen running, then stopped, block unchanged" as the
+  server refusing it.
+- **Aim points must be strictly inside the block.** A point on the face plane is ambiguous, and
+  a deep inset slides the entry point into the neighbouring column when the ray is shallow.
+  0.02 in from the face, with both perpendicular axes offset up to 0.25, keeps the entry point
+  at least 0.2 from every edge.
+- **Trees wrap their own trunk.** Leaves hang down to the trunk's base on every side, and the
+  bottom log sits at ground level surrounded by terrain, so no log is reachable until the leaf
+  skirt is broken. The woodcutter's harvest order is: leaves around the trunk, then logs
+  top-down (each one exposes the top face of the one below).
+- **The keeper is what keeps the server up.** Building requires killing the bot, which used to
+  let the server hibernate mid-build. `server_joiner` rejoins and the host boots on demand, so
+  the build gap costs nothing. Kill it only when its own exe is being replaced.
 
 ## 11. Progress log
 
@@ -345,3 +374,16 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   allocating a `String` per block (`to_trait().id()` is `&'static str`).
 - **Legs proven live** — 20-block trip: `arrived -51 64 44 from -36 64 61 · 1 waypoint · 7.9 s ·
   0 stalls`, pathfinder 938 ms, position within 0.6 blocks of the goal.
+- **Block reads proven live** — `Get-Block -X -51 -Y 63 -Z 37` → `minecraft:oak_log`;
+  `Get-Blocks -Kind oak_log -Radius 16` → the four logs of a 1×1 trunk at `-51 63..66 37`.
+- **Server keeper** — `src/bin/server_joiner.rs`, `JaxKeeper`, view distance 2, pathfinder
+  plugin disabled, ~31 MB RSS. Keeps the host from hibernating while the main bot is stopped
+  for a build. Toggles crouch and jitters yaw once a minute so an AFK timer cannot kick it.
+  Uses a different username from the main bot; same name trades the session forever.
+- **Aim fix (mine)** — the bot stands on `x.5` and so does the block it mines, so a
+  centre-aimed ray keeps one axis constant and runs along the boundary plane between two
+  columns. The raycast cannot resolve that, so every log reported `crosshair will not settle`.
+  `mine::aim_point` now nudges both axes perpendicular to the face toward the eye and never
+  leaves an offset at zero, and walks the six faces nearest-first instead of aiming at the
+  centre only. A trunk's lower log is also occluded from above by the log stacked on it, which
+  the face walk handles. Failures now name the occluding block.
