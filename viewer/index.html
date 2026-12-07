@@ -10,6 +10,7 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #080b14; color: #e6ebf5; font: 13px/1.5 system-ui, "Segoe UI", sans-serif; }
   #viewport { position: fixed; inset: 0; }
   #viewport canvas { display: block; }
+  #fps { position: fixed; top: 14px; left: 14px; z-index: 5; padding: 6px 10px; border-radius: 9px; background: rgba(12, 18, 34, .55); border: 1px solid rgba(120, 150, 220, .3); font: 12px/1.4 ui-monospace, Consolas, monospace; color: #9fb6e0; letter-spacing: .04em; backdrop-filter: blur(6px); pointer-events: none; }
   #controls { position: fixed; top: 14px; right: 14px; display: flex; gap: 6px; z-index: 5; }
   button { border: 1px solid rgba(120, 150, 220, .3); background: rgba(12, 18, 34, .55); color: #dce6f7; border-radius: 9px; padding: 7px 10px; cursor: pointer; font: inherit; backdrop-filter: blur(6px); }
   button:hover { border-color: #63e6ff; color: #63e6ff; }
@@ -17,6 +18,7 @@
 </head>
 <body>
 <div id="viewport"></div>
+<div id="fps">– fps</div>
 
 <div id="controls">
   <button id="btn-focus">Focus bot</button>

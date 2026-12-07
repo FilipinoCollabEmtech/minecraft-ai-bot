@@ -23,7 +23,7 @@ use azalea::{
     },
     ecs::{self as bevy_ecs, prelude::*},
     entity::metadata::Health,
-    entity::{LocalEntity, LookDirection, Position},
+    entity::{EntityKindComponent, LocalEntity, LookDirection, Position},
     local_player::Hunger,
     physics::PhysicsSystems,
     player::GameProfileComponent,
@@ -37,6 +37,11 @@ const CHUNK_RADIUS: i32 = 2; // 5x5 chunks around the bot
 const BELOW_BOT: i32 = 8;
 const ABOVE_BOT: i32 = 24;
 const MAX_PALETTE: usize = 36 * 36;
+/// Other entities are exported so the viewer can draw players and mobs. The
+/// radius is wider than the chunk scan on purpose: a player walking up from
+/// beyond the rendered chunks still shows as a marker.
+const ENTITY_RADIUS: f64 = 64.0;
+const MAX_ENTITIES: usize = 96;
 
 /// One export at a time. Without this a slow scan would queue another thread
 /// every two seconds.
@@ -67,6 +72,16 @@ fn export_world(
             Option<&GameProfileComponent>,
         ),
         With<LocalEntity>,
+    >,
+    others: Query<
+        (
+            &EntityKindComponent,
+            &Position,
+            Option<&GameProfileComponent>,
+            Option<&Health>,
+            Option<&LookDirection>,
+        ),
+        Without<LocalEntity>,
     >,
 ) {
     tick.0 += 1;
@@ -100,9 +115,31 @@ fn export_world(
         food: hunger.map(|hunger| hunger.food).unwrap_or(20),
     };
 
+    let mut entities: Vec<EntityFrame> = others
+        .iter()
+        .filter_map(|(kind, entity_position, profile, health, look)| {
+            let distance = (entity_position.x - position.x).hypot(entity_position.z - position.z);
+            if distance > ENTITY_RADIUS {
+                return None;
+            }
+            Some(EntityFrame {
+                kind: kind.0.to_str(),
+                name: profile.map(|profile| profile.0.name.clone()),
+                x: entity_position.x,
+                y: entity_position.y,
+                z: entity_position.z,
+                yaw: look.map(|look| look.y_rot()).unwrap_or(0.0),
+                health: health.map(|health| health.0),
+                distance,
+            })
+        })
+        .collect();
+    entities.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    entities.truncate(MAX_ENTITIES);
+
     std::thread::spawn(move || {
         let _guard = ExportGuard;
-        let snapshot = build_snapshot(&world.read(), &frame);
+        let snapshot = build_snapshot(&world.read(), &frame, &entities);
         write_snapshot(&snapshot.to_string());
     });
 }
@@ -130,7 +167,19 @@ struct Frame {
     food: u32,
 }
 
-fn build_snapshot(world: &World, frame: &Frame) -> Value {
+/// Another entity in the world, flattened for JSON.
+struct EntityFrame {
+    kind: &'static str,
+    name: Option<String>,
+    x: f64,
+    y: f64,
+    z: f64,
+    yaw: f32,
+    health: Option<f32>,
+    distance: f64,
+}
+
+fn build_snapshot(world: &World, frame: &Frame, entities: &[EntityFrame]) -> Value {
     let min_y = world.chunks.min_y();
     let world_top = min_y + world.chunks.height() as i32 - 1;
     let bot_y = frame.y.floor() as i32;
@@ -216,7 +265,20 @@ fn build_snapshot(world: &World, frame: &Frame) -> Value {
         "sense": sense_json,
         "chunk_count": chunks.len(),
         "palette": palette,
-        "chunks": chunks
+        "chunks": chunks,
+        "entities": entities
+            .iter()
+            .map(|entity| json!({
+                "kind": entity.kind,
+                "name": entity.name,
+                "x": entity.x,
+                "y": entity.y,
+                "z": entity.z,
+                "yaw": entity.yaw,
+                "health": entity.health,
+                "distance": entity.distance,
+            }))
+            .collect::<Vec<_>>()
     })
 }
 

@@ -25,6 +25,26 @@ The rendering approach follows [PrismarineJS/prismarine-viewer](https://github.c
 
 Blocks without a model in `blockStates.js` fall back to a flat color.
 
+## Faces
+
+Only faces with air, or a non-full block, on the other side are built. A block
+that fills its cell hides the matching face of its neighbour, five faces of a
+slab hide the sixth, and a block fully enclosed by solid blocks emits no
+geometry at all — it is dropped before an instance matrix is written. Water,
+glass and ice only cull against themselves, so a wall of glass stays one pane
+and the block behind it still shows through.
+
+Each chunk is first rasterised into a dense palette-index grid so a face can
+ask what sits on the other side of it. Blocks outside the grid (unloaded
+chunks, the cutaway plane) read as air and keep their faces.
+
+## Entities
+
+Every entity within 64 blocks of the bot is exported with its kind, position
+and, for players, the tab-list name. Other players render as a Steve rig with a
+name tag; mobs render as a box sized to the mob and coloured per kind; dropped
+items and experience orbs render small and gold.
+
 ## Controls
 
 - **Left-drag** — look around
@@ -37,13 +57,17 @@ Blocks without a model in `blockStates.js` fall back to a flat color.
 - **Textures: on/off** — switch between textured and flat-color blocks
 - **First person / Third person** — ride the bot using its exported yaw/pitch, or return to free-fly
 
+The top-left readout shows frame rate, frame time, and how many blocks the face
+culler dropped from the last snapshot.
+
 The Steve figure with the nametag, hearts and hunger bar is the bot; wire boxes are loaded chunk bounds.
 
 ## Data flow
 
-`src/world_viewer.rs` is a bevy plugin added in `src/main.rs`. On azalea's `GameTick` schedule it:
+`src/telemetry/world_viewer.rs` is a bevy plugin added in `src/main.rs`. On azalea's `GameTick` schedule it:
 
 - reads the local player's `Position`, `LookDirection` and `WorldName`
+- collects every other entity within 64 blocks (kind, position, name, health, yaw)
 - takes a 5×5 chunk area around the bot and a vertical slice from `bot.y - 8` to `bot.y + 24`
 - encodes each block as a two-character palette index per layer
 - atomically rewrites `viewer/world_state.js` as `window.WORLD_STATE = {...};`

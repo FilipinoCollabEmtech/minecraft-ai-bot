@@ -4,7 +4,7 @@
 
   const canvasHost = document.getElementById("viewport");
 
-  let scene, camera, renderer, worldGroup, botGroup, lineGroup;
+  let scene, camera, renderer, worldGroup, botGroup, lineGroup, entityGroup;
   let steveParts = null;
   let statusCanvas = null;
   let statusCtx = null;
@@ -25,6 +25,8 @@
   const materialCache = new Map();
   const geometryCache = new Map();
   let lastBotPos = null;
+  let fpsFrames = 0;
+  let fpsStamp = 0;
   let walkPhase = 0;
   let walkEnergy = 0;
   let yaw = 0.7;
@@ -33,6 +35,19 @@
   const keys = new Set();
   const clock = new THREE.Clock();
   const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
+  // Returned when every face of a masked variant is hidden; never meshed.
+  const emptyGeometry = new THREE.BufferGeometry();
+
+  const FACE_BIT = { north: 1, south: 2, east: 4, west: 8, up: 16, down: 32 };
+  // Order defines the face bit: index b is `1 << b`.
+  const NEIGHBOURS = [
+    ["north", 0, 0, -1],
+    ["south", 0, 0, 1],
+    ["east", 1, 0, 0],
+    ["west", -1, 0, 0],
+    ["up", 0, 1, 0],
+    ["down", 0, -1, 0],
+  ];
 
   const BLOCK_COLORS = {
     "minecraft:air": null,
@@ -103,6 +118,92 @@
       k === "tinted_glass" ||
       k.includes("stained_glass")
     );
+  }
+
+  function isAirName(name) {
+    return !name || name === "air" || name.endsWith(":air") || name === "cave_air" || name === "void_air";
+  }
+
+  /// True when a block fills its whole cell — the only case where it can hide a
+  /// neighbour's face. Flowers, torches, slabs and stairs must not: treating
+  /// them as solid would erase the ground around them.
+  const cellCache = new Map();
+  function occupiesCell(name) {
+    const cached = cellCache.get(name);
+    if (cached !== undefined) return cached;
+
+    let full = true;
+    if (texturesEnabled && window.BLOCK_STATES) {
+      const rawKey = name.replace(/^minecraft:/, "");
+      const blockKey = resolveBlockStateKey(rawKey) || rawKey;
+      const model = firstVariant(window.BLOCK_STATES[blockKey])?.model;
+      if (model) {
+        const elements = Array.isArray(model.elements) ? model.elements : [];
+        full = elements.length === 0 || elements.some((el) =>
+          el.from && el.to && el.faces &&
+          el.from[0] === 0 && el.from[1] === 0 && el.from[2] === 0 &&
+          el.to[0] === 16 && el.to[1] === 16 && el.to[2] === 16 &&
+          ["north", "south", "east", "west", "up", "down"].every((f) => el.faces[f])
+        );
+      }
+    }
+    cellCache.set(name, full);
+    return full;
+  }
+
+  const chunkKey = (cx, cz) => (cx + 32768) * 65536 + (cz + 32768);
+
+  /// Dense palette-index grids, one per chunk, so a face can ask what sits on
+  /// the other side of it. Anything outside the grids (unloaded chunk, above
+  /// the cutaway plane) reads as air and keeps its faces.
+  function indexChunks(data, cutoff) {
+    const chunks = new Map();
+    for (const chunk of data.chunks || []) {
+      let yMin = Infinity;
+      let yMax = -Infinity;
+      for (const layer of chunk.layers || []) {
+        if (layer.y > cutoff) continue;
+        if (layer.y < yMin) yMin = layer.y;
+        if (layer.y > yMax) yMax = layer.y;
+      }
+      if (!Number.isFinite(yMin)) continue;
+
+      const height = yMax - yMin + 1;
+      const ids = new Uint16Array(16 * height * 16);
+      for (const layer of chunk.layers || []) {
+        if (layer.y > cutoff) continue;
+        const blocks = layer.blocks || "";
+        const rowBase = (layer.y - yMin) << 8;
+        for (let i = 0; i < blocks.length; i += 2) {
+          ids[rowBase + (i >> 1)] = decodeBase36(blocks[i]) * 36 + decodeBase36(blocks[i + 1]);
+        }
+      }
+      chunks.set(chunkKey(chunk.x, chunk.z), { yMin, height, ids });
+    }
+    return chunks;
+  }
+
+  function idAt(chunks, x, y, z) {
+    const chunk = chunks.get(chunkKey(x >> 4, z >> 4));
+    if (!chunk) return 0;
+    const ly = y - chunk.yMin;
+    if (ly < 0 || ly >= chunk.height) return 0;
+    return chunk.ids[(ly << 8) | ((z & 15) << 4) | (x & 15)];
+  }
+
+  /// Which of the six faces a neighbour hides. An opaque neighbour hides the
+  /// face outright; a translucent block hides faces only against the same
+  /// block, so a wall of glass still reads as one pane rather than six.
+  function faceMask(chunks, x, y, z, id, opaque, translucent) {
+    let mask = 0;
+    for (let b = 0; b < 6; b++) {
+      const [, dx, dy, dz] = NEIGHBOURS[b];
+      const other = idAt(chunks, x + dx, y + dy, z + dz);
+      if (other === 0) continue;
+      if (opaque[other]) mask |= 1 << b;
+      else if (translucent[other] && other === id) mask |= 1 << b;
+    }
+    return mask;
   }
 
   function firstVariant(state) {
@@ -195,7 +296,7 @@
     return null;
   }
 
-  function pushFace(buffers, faceName, bounds, tex, tintHex, faceRotDeg, elementRot, variantRot) {
+  function pushFace(buffers, faceName, bounds, tex, tintHex, faceRotDeg, elementRot, variantRot, faceMask) {
     const [x0, y0, z0, x1, y1, z1] = bounds;
     let corners;
     let nx = 0, ny = 0, nz = 0;
@@ -257,6 +358,19 @@
         break;
       default:
         return;
+    }
+
+    if (faceMask && (faceMask & FACE_BIT[faceName])) {
+      // Only a face lying on the block boundary can be hidden by the block
+      // next door; an inset face (slab top, stair step) looks into its own
+      // cell and must stay.
+      const plane = faceName === "north" ? z0
+        : faceName === "south" ? z1
+          : faceName === "east" ? x1
+            : faceName === "west" ? x0
+              : faceName === "up" ? y1
+                : y0;
+      if (Math.abs(Math.abs(plane) - 0.5) < 1e-6) return;
     }
 
     const u0 = tex.u;
@@ -334,16 +448,17 @@
     );
   }
 
-  function geometryFor(name) {
+  function geometryFor(name, mask = 0) {
     if (!texturesEnabled || !window.BLOCK_STATES) return boxGeometry;
-    if (geometryCache.has(name)) return geometryCache.get(name);
+    const cacheKey = mask ? `${name}#${mask}` : name;
+    if (geometryCache.has(cacheKey)) return geometryCache.get(cacheKey);
 
     const rawKey = name.replace(/^minecraft:/, "");
     const blockKey = resolveBlockStateKey(rawKey) || rawKey;
     const variant = firstVariant(window.BLOCK_STATES[blockKey]);
     const model = variant?.model;
     if (!model) {
-      geometryCache.set(name, boxGeometry);
+      geometryCache.set(cacheKey, boxGeometry);
       return boxGeometry;
     }
 
@@ -374,7 +489,7 @@
           const tex = face?.texture;
           if (!tex || !Number.isFinite(tex.u) || !Number.isFinite(tex.su)) continue;
           const tint = tintFor(name, face.tintindex);
-          pushFace(buffers, faceName, [x0, y0, z0, x1, y1, z1], tex, tint, face.rotation || 0, el.rotation || null, variantRot);
+          pushFace(buffers, faceName, [x0, y0, z0, x1, y1, z1], tex, tint, face.rotation || 0, el.rotation || null, variantRot, mask);
         }
       }
     } else {
@@ -393,14 +508,14 @@
             : [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5];
         const tint = blockKey === "water" || blockKey === "bubble_column" ? 0x3f76e4 : 0xffffff;
         for (const faceName of ["north", "south", "east", "west", "up", "down"]) {
-          pushFace(buffers, faceName, bounds, tex, tint, 0, null, null);
+          pushFace(buffers, faceName, bounds, tex, tint, 0, null, null, mask);
         }
       }
     }
 
     if (buffers.positions.length === 0) {
-      geometryCache.set(name, boxGeometry);
-      return boxGeometry;
+      geometryCache.set(cacheKey, emptyGeometry);
+      return emptyGeometry;
     }
 
     const geom = new THREE.BufferGeometry();
@@ -411,7 +526,7 @@
     geom.setIndex(buffers.indices);
     geom.computeBoundingSphere();
 
-    geometryCache.set(name, geom);
+    geometryCache.set(cacheKey, geom);
     return geom;
   }
 
@@ -467,11 +582,12 @@
     return new THREE.Mesh(geom, material);
   }
 
-  function makeBotMarker() {
-    const PX = 1.8 / 32;
-    const group = new THREE.Group();
-    const character = new THREE.Group();
+  let steveMaterial = null;
 
+  /// One shared skin material per scene. A cloned rig shares geometry and
+  /// material, so ten other players cost ten transform trees and one texture.
+  function steveSkinMaterial() {
+    if (steveMaterial) return steveMaterial;
     const skinTex = new THREE.TextureLoader().load("assets/steve.png");
     skinTex.flipY = false;
     skinTex.magFilter = THREE.NearestFilter;
@@ -479,13 +595,22 @@
     skinTex.generateMipmaps = false;
     if ("colorSpace" in skinTex) skinTex.colorSpace = THREE.SRGBColorSpace;
 
-    const skinMat = new THREE.MeshLambertMaterial({
+    steveMaterial = new THREE.MeshLambertMaterial({
       map: skinTex,
       vertexColors: true,
       alphaTest: 0.5,
       side: THREE.DoubleSide,
     });
-    skinMat.userData.cached = true;
+    steveMaterial.userData.cached = true;
+    return steveMaterial;
+  }
+
+  /// A full Steve rig with the feet at the group origin, split into pivots so
+  /// the walk cycle can swing the limbs.
+  function buildSteveCharacter() {
+    const PX = 1.8 / 32;
+    const character = new THREE.Group();
+    const skinMat = steveSkinMaterial();
 
     // Head (8x8x8) + outer hat layer (32, 0), pivot at neck y = 24*PX
     const headPivot = new THREE.Group();
@@ -527,7 +652,107 @@
     leftLegPivot.add(leftLeg);
 
     character.add(headPivot, torso, rightArmPivot, leftArmPivot, rightLegPivot, leftLegPivot);
-    group.add(character);
+    return { character, headPivot, rightArmPivot, leftArmPivot, rightLegPivot, leftLegPivot };
+  }
+
+  let playerTemplate = null;
+
+  /// Another player: a cloned Steve rig plus a name tag. Cloning keeps the
+  /// geometry shared, so only the tag canvas is new per unique name.
+  function playerMarker(name) {
+    if (!playerTemplate) playerTemplate = buildSteveCharacter().character;
+    const group = new THREE.Group();
+    group.add(playerTemplate.clone());
+    const tag = nameTagSprite(name || "player");
+    tag.position.set(0, 2.3, 0);
+    group.add(tag);
+    return group;
+  }
+
+  const nameTagTemplates = new Map();
+
+  function nameTagSprite(text) {
+    let template = nameTagTemplates.get(text);
+    if (template) return template.clone();
+
+    const canvas = document.createElement("canvas");
+    canvas.width = 256;
+    canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+    ctx.font = "bold 30px ui-monospace, Consolas, monospace";
+    const width = Math.min(250, ctx.measureText(text).width + 30);
+    ctx.fillStyle = "rgba(8, 12, 22, .66)";
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect((256 - width) / 2, 12, width, 40, 10);
+    else ctx.rect((256 - width) / 2, 12, width, 40);
+    ctx.fill();
+    ctx.fillStyle = "#eaf2ff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 128, 33);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    if ("colorSpace" in tex) tex.colorSpace = THREE.SRGBColorSpace;
+
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
+    mat.userData.cached = true;
+    template = new THREE.Sprite(mat);
+    template.scale.set(2.4, 0.6, 1);
+    template.renderOrder = 10;
+    nameTagTemplates.set(text, template);
+    return template.clone();
+  }
+
+  const MOB_COLORS = {
+    zombie: 0x3f7d3f,
+    husk: 0x9c8a5e,
+    skeleton: 0xc8c8c8,
+    stray: 0xb8d8e0,
+    creeper: 0x54b04a,
+    spider: 0x3a2a1c,
+    cave_spider: 0x2a2230,
+    enderman: 0x16161f,
+    villager: 0xb08968,
+    cow: 0x4a3a2a,
+    sheep: 0xe4e4e4,
+    pig: 0xe09a9a,
+    chicken: 0xe8e0d0,
+    item: 0xf0d060,
+    experience_orb: 0x7ff0a0,
+  };
+
+  const mobTemplates = new Map();
+
+  /// Non-player entities get a box sized roughly to the mob, feet on the
+  /// ground. Cached and cloned so a snapshot rebuild reuses geometry.
+  function mobMarker(kind) {
+    const key = (kind || "minecraft:unknown").replace(/^minecraft:/, "");
+    const template = mobTemplates.get(key);
+    if (template) return template.clone();
+
+    const small = key === "item" || key === "experience_orb";
+    const wide = key.includes("spider") || key.includes("boat");
+    const width = small ? 0.3 : wide ? 1.0 : 0.62;
+    const height = small ? 0.3 : key === "player" ? 1.8 : key.includes("slime") ? 0.9 : 1.7;
+
+    const mat = new THREE.MeshLambertMaterial({ color: MOB_COLORS[key] ?? colorFor(`minecraft:${key}`) });
+    mat.userData.cached = true;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, width), mat);
+    mesh.position.y = height / 2;
+
+    const group = new THREE.Group();
+    group.add(mesh);
+    mobTemplates.set(key, group);
+    return group.clone();
+  }
+
+  function makeBotMarker() {
+    const built = buildSteveCharacter();
+    const group = new THREE.Group();
+    group.add(built.character);
 
     // Floating Nametag + Health + Food Bar Sprite above Steve's head
     statusCanvas = document.createElement("canvas");
@@ -553,14 +778,7 @@
     statusSprite.renderOrder = 10;
     group.add(statusSprite);
 
-    steveParts = {
-      character,
-      headPivot,
-      rightArmPivot,
-      leftArmPivot,
-      rightLegPivot,
-      leftLegPivot,
-    };
+    steveParts = built;
 
     loadHudIcons();
     updateStatusSprite("JaxBot", 20, 20);
@@ -739,8 +957,9 @@
 
     worldGroup = new THREE.Group();
     lineGroup = new THREE.Group();
+    entityGroup = new THREE.Group();
     botGroup = makeBotMarker();
-    scene.add(worldGroup, lineGroup, botGroup);
+    scene.add(worldGroup, lineGroup, entityGroup, botGroup);
 
     bindControls();
     window.addEventListener("resize", onResize);
@@ -756,6 +975,8 @@
     document.getElementById("btn-textures")?.addEventListener("click", e => {
       texturesEnabled = !texturesEnabled;
       e.currentTarget.textContent = `Textures: ${texturesEnabled ? "on" : "off"}`;
+      cellCache.clear();
+      geometryCache.clear();
       lastUpdated = -1;
       loadSnapshot();
     });
@@ -837,6 +1058,19 @@
     camera.rotation.x = pitch;
 
     renderer.render(scene, camera);
+
+    fpsFrames++;
+    const now = performance.now();
+    if (!fpsStamp) fpsStamp = now;
+    else if (now - fpsStamp >= 500) {
+      const fps = (fpsFrames * 1000) / (now - fpsStamp);
+      const stats = window.__viewerStats;
+      const hidden = stats ? ` · ${stats.hidden} buried` : "";
+      const fpsEl = document.getElementById("fps");
+      if (fpsEl) fpsEl.textContent = `${Math.round(fps)} fps · ${(1000 / fps).toFixed(1)} ms${hidden}`;
+      fpsFrames = 0;
+      fpsStamp = now;
+    }
   }
 
   function loadSnapshot() {
@@ -872,11 +1106,26 @@
 
     clearGroup(worldGroup);
     clearGroup(lineGroup);
+    clearGroup(entityGroup);
 
     const palette = data.palette || [];
     const bot = data.bot || null;
     const cutoff = cutaway && bot ? Math.floor(bot.y) + 2 : Infinity;
+
+    const opaque = new Uint8Array(palette.length);
+    const translucent = new Uint8Array(palette.length);
+    for (let i = 1; i < palette.length; i++) {
+      const name = palette[i];
+      if (isAirName(name)) continue;
+      if (isTranslucentBlock(name)) translucent[i] = 1;
+      else if (occupiesCell(name)) opaque[i] = 1;
+    }
+
+    const chunks = indexChunks(data, cutoff);
+    // Keyed by `palette index << 6 | face mask`, so every block sharing a name
+    // and a visible-face set batches into one instanced mesh.
     const instances = new Map();
+    let hidden = 0;
 
     for (const chunk of data.chunks || []) {
       for (const layer of chunk.layers || []) {
@@ -886,17 +1135,30 @@
         for (let i = 0; i < blocks.length; i += 2) {
           const idx = decodeBase36(blocks[i]) * 36 + decodeBase36(blocks[i + 1]);
           if (idx === 0 || idx >= palette.length) continue;
-          const name = palette[idx];
-          if (name === "air" || name.endsWith(":air") || name === "cave_air" || name === "void_air") continue;
-          if (!instances.has(name)) instances.set(name, []);
-          const localX = (i / 2) % 16;
-          const localZ = Math.floor((i / 2) / 16);
-          const matrix = new THREE.Matrix4().makeTranslation(
-            chunk.x * 16 + localX + 0.5,
-            y + 0.5,
-            chunk.z * 16 + localZ + 0.5
+          if (isAirName(palette[idx])) continue;
+          const local = i >> 1;
+          const worldX = chunk.x * 16 + (local & 15);
+          const worldZ = chunk.z * 16 + (local >> 4);
+          const mask = faceMask(chunks, worldX, y, worldZ, idx, opaque, translucent);
+          if (mask === 63) {
+            hidden++;
+            continue;
+          }
+          const key = (idx << 6) | mask;
+          let entry = instances.get(key);
+          if (!entry) {
+            entry = { name: palette[idx], mask, data: [], count: 0 };
+            instances.set(key, entry);
+          }
+          // Column-major translation, written straight into the instance
+          // buffer: no Matrix4 per block.
+          entry.data.push(
+            1, 0, 0, 0,
+            0, 1, 0, 0,
+            0, 0, 1, 0,
+            worldX + 0.5, y + 0.5, worldZ + 0.5, 1
           );
-          instances.get(name).push(matrix);
+          entry.count++;
         }
       }
 
@@ -909,22 +1171,29 @@
       lineGroup.add(edges);
     }
 
-    const opaqueNames = [];
-    const translucentNames = [];
-    for (const name of instances.keys()) {
-      if (isTranslucentBlock(name)) translucentNames.push(name);
-      else opaqueNames.push(name);
+    const ordered = [...instances.values()].sort(
+      (a, b) => Number(isTranslucentBlock(a.name)) - Number(isTranslucentBlock(b.name))
+    );
+
+    for (const entry of ordered) {
+      const geom = geometryFor(entry.name, entry.mask);
+      if (geom === emptyGeometry) continue;
+      const mat = materialsFor(entry.name, geom);
+      const mesh = new THREE.InstancedMesh(geom, mat, entry.count);
+      mesh.instanceMatrix.array.set(entry.data);
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.renderOrder = isTranslucentBlock(entry.name) ? 2 : 0;
+      worldGroup.add(mesh);
     }
 
-    for (const name of [...opaqueNames, ...translucentNames]) {
-      const matrices = instances.get(name);
-      const geom = geometryFor(name);
-      const mat = materialsFor(name, geom);
-      const mesh = new THREE.InstancedMesh(geom, mat, matrices.length);
-      mesh.renderOrder = isTranslucentBlock(name) ? 2 : 0;
-      matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
-      mesh.instanceMatrix.needsUpdate = true;
-      worldGroup.add(mesh);
+    window.__viewerStats = { hidden, visible: ordered.reduce((n, e) => n + e.count, 0) };
+
+    for (const entity of data.entities || []) {
+      const kind = entity.kind || "minecraft:unknown";
+      const marker = kind === "minecraft:player" ? playerMarker(entity.name) : mobMarker(kind);
+      marker.position.set(entity.x, entity.y, entity.z);
+      if (kind === "minecraft:player") marker.rotation.y = THREE.MathUtils.degToRad(entity.yaw || 0);
+      entityGroup.add(marker);
     }
 
     if (bot) {
