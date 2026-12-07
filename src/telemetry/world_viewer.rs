@@ -1,20 +1,35 @@
 //! Exports the chunks currently loaded by the bot so the standalone
-//! World Viewer can render them. Runs in azalea's GameTick schedule.
+//! World Viewer can render them.
+//!
+//! The scan is 211k block reads per snapshot (5×5 chunks × 33 layers × 256),
+//! so it runs on its own thread rather than inside the `GameTick` schedule. It
+//! used to run there: a few hundred milliseconds of scanning every two seconds
+//! put the client more than ten ticks behind the server, which shows up as
+//! lagged pathfinder channels, skipped ticks and dropped connections. The ECS
+//! system now only snapshots a handful of components and hands off.
 
-use std::{collections::HashMap, fs, time::{SystemTime, UNIX_EPOCH}};
+use std::{
+    collections::HashMap,
+    fs,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use azalea::{
     app::{App, Plugin},
-    core::{position::{ChunkBlockPos, ChunkPos}, tick::GameTick},
-    physics::PhysicsSystems,
+    core::{
+        position::{ChunkBlockPos, ChunkPos},
+        tick::GameTick,
+    },
     ecs::{self as bevy_ecs, prelude::*},
-    entity::{LocalEntity, LookDirection, Position},
     entity::metadata::Health,
+    entity::{LocalEntity, LookDirection, Position},
     local_player::Hunger,
+    physics::PhysicsSystems,
     player::GameProfileComponent,
-    world::{WorldName, Worlds},
+    world::{World, WorldName, Worlds},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 const OUTPUT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/viewer/world_state.js");
 const TICKS_PER_SNAPSHOT: u32 = 40; // 2 seconds at 20 TPS
@@ -22,6 +37,10 @@ const CHUNK_RADIUS: i32 = 2; // 5x5 chunks around the bot
 const BELOW_BOT: i32 = 8;
 const ABOVE_BOT: i32 = 24;
 const MAX_PALETTE: usize = 36 * 36;
+
+/// One export at a time. Without this a slow scan would queue another thread
+/// every two seconds.
+static EXPORTING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Resource, Default)]
 struct ViewerTick(u32);
@@ -38,40 +57,98 @@ impl Plugin for WorldViewerPlugin {
 fn export_world(
     worlds: Res<Worlds>,
     mut tick: ResMut<ViewerTick>,
-    players: Query<(&WorldName, &Position, Option<&LookDirection>, Option<&Health>, Option<&Hunger>, Option<&GameProfileComponent>), With<LocalEntity>>,
+    players: Query<
+        (
+            &WorldName,
+            &Position,
+            Option<&LookDirection>,
+            Option<&Health>,
+            Option<&Hunger>,
+            Option<&GameProfileComponent>,
+        ),
+        With<LocalEntity>,
+    >,
 ) {
     tick.0 += 1;
-    if tick.0 % TICKS_PER_SNAPSHOT != 0 {
+    if !tick.0.is_multiple_of(TICKS_PER_SNAPSHOT) {
         return;
     }
 
     let Ok((world_name, position, look, health, hunger, profile)) = players.single() else {
         return;
     };
-    let Some(world_arc) = worlds.get(world_name) else {
+    let Some(world) = worlds.get(world_name) else {
         return;
     };
-    let world = world_arc.read();
 
+    if EXPORTING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+
+    let frame = Frame {
+        world: world_name.0.to_string(),
+        center: ChunkPos::from(position),
+        x: position.x,
+        y: position.y,
+        z: position.z,
+        yaw: look.map(|look| look.y_rot()).unwrap_or(0.0),
+        pitch: look.map(|look| look.x_rot()).unwrap_or(0.0),
+        name: profile
+            .map(|profile| profile.0.name.clone())
+            .unwrap_or_else(|| "JaxBot".to_owned()),
+        health: health.map(|health| health.0 as u32).unwrap_or(20),
+        food: hunger.map(|hunger| hunger.food).unwrap_or(20),
+    };
+
+    std::thread::spawn(move || {
+        let _guard = ExportGuard;
+        let snapshot = build_snapshot(&world.read(), &frame);
+        write_snapshot(&snapshot.to_string());
+    });
+}
+
+/// Clears [`EXPORTING`] even if the scan panics, so one bad export does not
+/// freeze the viewer forever.
+struct ExportGuard;
+
+impl Drop for ExportGuard {
+    fn drop(&mut self) {
+        EXPORTING.store(false, Ordering::SeqCst);
+    }
+}
+
+struct Frame {
+    world: String,
+    center: ChunkPos,
+    x: f64,
+    y: f64,
+    z: f64,
+    yaw: f32,
+    pitch: f32,
+    name: String,
+    health: u32,
+    food: u32,
+}
+
+fn build_snapshot(world: &World, frame: &Frame) -> Value {
     let min_y = world.chunks.min_y();
     let world_top = min_y + world.chunks.height() as i32 - 1;
-    let bot_y = position.y.floor() as i32;
+    let bot_y = frame.y.floor() as i32;
     let y_min = (bot_y - BELOW_BOT).max(min_y);
     let y_max = (bot_y + ABOVE_BOT).min(world_top);
-    let center = ChunkPos::from(position);
 
-    let mut palette = vec!["minecraft:air".to_owned()];
-    let mut palette_indexes: HashMap<String, usize> =
-        HashMap::from([("minecraft:air".to_owned(), 0usize)]);
+    let mut palette: Vec<&'static str> = vec!["minecraft:air"];
+    let mut palette_indexes: HashMap<&'static str, usize> =
+        HashMap::from([("minecraft:air", 0usize)]);
     let mut chunks = Vec::new();
 
     for dz in -CHUNK_RADIUS..=CHUNK_RADIUS {
         for dx in -CHUNK_RADIUS..=CHUNK_RADIUS {
-            let chunk_pos = ChunkPos::new(center.x + dx, center.z + dz);
-            let Some(chunk_arc) = world.chunks.get(&chunk_pos) else {
+            let chunk_pos = ChunkPos::new(frame.center.x + dx, frame.center.z + dz);
+            let Some(chunk) = world.chunks.get(&chunk_pos) else {
                 continue;
             };
-            let chunk = chunk_arc.read();
+            let chunk = chunk.read();
             let mut layers = Vec::new();
 
             for y in y_min..=y_max {
@@ -81,11 +158,13 @@ fn export_world(
                 for z in 0..16u8 {
                     for x in 0..16u8 {
                         let block_pos = ChunkBlockPos::new(x, y, z);
+                        // `id()` is `&'static str`, so the palette stores the
+                        // interned name and the hot loop allocates nothing.
                         let name = chunk
                             .get_block_state(&block_pos, min_y)
-                            .map(|state| state.to_trait().id().to_owned())
-                            .unwrap_or_else(|| "minecraft:air".to_owned());
-                        let index = index_for(&name, &mut palette, &mut palette_indexes);
+                            .map(|state| state.to_trait().id())
+                            .unwrap_or("minecraft:air");
+                        let index = index_for(name, &mut palette, &mut palette_indexes);
                         if index != 0 {
                             has_blocks = true;
                         }
@@ -104,38 +183,32 @@ fn export_world(
         }
     }
 
-    let yaw = look.map(|l| l.y_rot()).unwrap_or(0.0);
-    let pitch = look.map(|l| l.x_rot()).unwrap_or(0.0);
     let updated = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|duration| duration.as_secs())
         .unwrap_or(0);
-
-    let bot_name = profile.map(|p| p.0.name.clone()).unwrap_or_else(|| "JaxBot".to_owned());
-    let bot_health = health.map(|h| h.0 as u32).unwrap_or(20);
-    let bot_food = hunger.map(|h| h.food).unwrap_or(20);
 
     let sense = crate::sense::latest();
     let sense_json = json!({
         "hz": crate::sense::rate_hz(),
-        "seq": sense.as_ref().map(|p| p.seq).unwrap_or(0),
-        "age_ms": sense.as_ref().map(|p| p.sampled_at.elapsed().as_millis()).unwrap_or(0),
-        "nearby": sense.as_ref().map(|p| p.nearby.len()).unwrap_or(0),
+        "seq": sense.as_ref().map(|perception| perception.seq).unwrap_or(0),
+        "age_ms": sense.as_ref().map(|perception| perception.sampled_at.elapsed().as_millis()).unwrap_or(0),
+        "nearby": sense.as_ref().map(|perception| perception.nearby.len()).unwrap_or(0),
     });
 
-    let snapshot = json!({
+    json!({
         "updated": updated,
         "status": "online",
-        "world": world_name.0.to_string(),
+        "world": frame.world,
         "bot": {
-            "x": position.x,
-            "y": position.y,
-            "z": position.z,
-            "yaw": yaw,
-            "pitch": pitch,
-            "name": bot_name,
-            "health": bot_health,
-            "food": bot_food
+            "x": frame.x,
+            "y": frame.y,
+            "z": frame.z,
+            "yaw": frame.yaw,
+            "pitch": frame.pitch,
+            "name": frame.name,
+            "health": frame.health,
+            "food": frame.food
         },
         "min_y": min_y,
         "y_min": y_min,
@@ -144,12 +217,14 @@ fn export_world(
         "chunk_count": chunks.len(),
         "palette": palette,
         "chunks": chunks
-    });
-
-    write_snapshot(&snapshot.to_string());
+    })
 }
 
-fn index_for(name: &str, palette: &mut Vec<String>, map: &mut HashMap<String, usize>) -> usize {
+fn index_for(
+    name: &'static str,
+    palette: &mut Vec<&'static str>,
+    map: &mut HashMap<&'static str, usize>,
+) -> usize {
     if let Some(&index) = map.get(name) {
         return index;
     }
@@ -157,8 +232,8 @@ fn index_for(name: &str, palette: &mut Vec<String>, map: &mut HashMap<String, us
         return MAX_PALETTE - 1;
     }
     let index = palette.len();
-    palette.push(name.to_owned());
-    map.insert(name.to_owned(), index);
+    palette.push(name);
+    map.insert(name, index);
     index
 }
 

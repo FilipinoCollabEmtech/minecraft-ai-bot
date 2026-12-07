@@ -5,8 +5,10 @@
 //! friends take the ECS lock; calling them from inside a system deadlocks. The
 //! system queries components directly instead.
 
+mod blocks;
 mod snapshot;
 
+pub use blocks::{around, around_bot, id_at};
 pub use snapshot::{Nearby, Perception};
 
 use std::{

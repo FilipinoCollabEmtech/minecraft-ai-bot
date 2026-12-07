@@ -209,6 +209,8 @@ surface; no remote exposure.
 | POST | `/chat` | `{"text":"!stats"}` — run a command as if a player sent it |
 | POST | `/goto` | `{"x":..,"y":..,"z":..}` — start a chained trip |
 | POST | `/stop` | cancel movement |
+| GET | `/block?x&y&z` | registry id of one block; `null` = chunk not loaded |
+| GET | `/blocks?x&y&z&r=16&kind=oak_log` | every matching block in a cube, with per-kind counts |
 | GET | `/config` | current jobs JSON *(Phase 4)* |
 | POST | `/config` | save + validate + hot reload *(Phase 4)* |
 | POST | `/jobs/{id}/start` | start a job *(Phase 4)* |
@@ -218,6 +220,17 @@ surface; no remote exposure.
 fallback). `/chat` exists so development never needs a second player in the game; it and `/goto`
 dispatch through the same router the chat handler uses, so there is one code path. Every reply is
 mirrored to the bot's stdout as `[reply] ...`, which is what a test run reads.
+
+Block queries live in the bot (`sense/blocks.rs`), not in the shell: `/blocks` answers with
+registry ids, so nothing downstream parses the viewer's 2-char palette encoding, and the answer is
+live rather than a two-second-old snapshot. `scripts/blocks.ps1` is a thin wrapper over it:
+
+```powershell
+. D:\Projects\Minecraft_Ai\scripts\blocks.ps1
+Wait-BotOnline                 # blocks until the bot is in a world
+Get-Block -X -51 -Y 63 -Z 37   # minecraft:oak_log
+Get-Blocks -Kind oak_log -Radius 32
+```
 
 ## 8. Viewer job builder
 
@@ -301,6 +314,16 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
 - **Concurrent `cargo build` and a running bot deadlock the linker** (`Access is denied` on the
   exe). Kill `minecraft_ai_bot` before building, in its own command — killing it inside a build
   command tears down the shell before cargo starts.
+- **Never run two bot processes.** The server kicks the older connection with
+  `multiplayer.disconnect.duplicate_login` and the two trade the session forever. Verify with
+  `@(Get-Process minecraft_ai_bot).Count` before starting another.
+- **The chunk exporter must not run inside `GameTick`.** Scanning 5×5 chunks × 33 layers × 256
+  blocks took long enough to put the client more than ten ticks behind every two seconds, which
+  surfaced as `channel lagged` warnings and dropped connections. It now snapshots the components
+  in the system and does the scan on its own thread, one export at a time, with a drop guard on
+  the busy flag.
+- **Block scans are bounded.** `sense::around` caps the radius at 32 (65³ ≈ 275k reads) and results
+  at 4096. The woodcutter gets its own wider scan; nothing polls blocks at 10 Hz.
 
 ## 11. Progress log
 
@@ -313,5 +336,12 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   water-bucket gate on 3+ drops, cost floors over azalea's tick costs), stall watchdog with
   retreat, `!goto` / `!stop`.
 - **Phase 4 (pulled forward)** — axum control API on `127.0.0.1:8788`: `/state`, `/chat`,
-  `/goto`, `/stop`, wildcard CORS for `file://`, replies mirrored to stdout. Added so phases can
-  be tested without a second player.
+  `/goto`, `/stop`, `/block`, `/blocks`, wildcard CORS for `file://`, replies mirrored to
+  stdout. Added so phases can be tested without a second player.
+- **Block polling** — `sense/blocks.rs` (`id_at`, `around`, `around_bot`) behind `/block`,
+  `/blocks`, `!block`, `!blocks`, plus `scripts/blocks.ps1` (`Get-Block`, `Get-Blocks`,
+  `Wait-BotOnline`). Replaces decoding `world_state.js` by hand.
+- **Telemetry stall fixed** — the chunk exporter moved off the `GameTick` thread and stopped
+  allocating a `String` per block (`to_trait().id()` is `&'static str`).
+- **Legs proven live** — 20-block trip: `arrived -51 64 44 from -36 64 61 · 1 waypoint · 7.9 s ·
+  0 stalls`, pathfinder 938 ms, position within 0.6 blocks of the goal.

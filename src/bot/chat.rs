@@ -58,7 +58,7 @@ pub async fn dispatch(bot: &Client, message: &str) {
     match command {
         "!ping" => say(bot, "pong"),
         "!help" => say(bot, 
-            "!stats · !inv · !near · !look <x y z> · !walk <blocks> · !goto <x y z> · !mine <x y z> · !place <x y z> <item> · !stop · !debug sense",
+            "!stats · !inv · !near · !block <x y z> · !blocks <kind> [r] · !look <x y z> · !walk <n> · !goto <x y z> · !mine <x y z> · !place <x y z> <item> · !stop · !debug sense",
         ),
         "!stats" => stats(bot),
         "!inv" => inventory(bot),
@@ -182,6 +182,47 @@ pub async fn dispatch(bot: &Client, message: &str) {
             Some("sense") => sense_debug(bot),
             _ => say(bot, "usage: !debug sense"),
         },
+        "!block" => {
+            let coords: Vec<f64> = words.filter_map(|word| word.parse().ok()).collect();
+            if coords.len() != 3 {
+                say(bot, "usage: !block <x> <y> <z>");
+                return;
+            }
+            let pos = block_pos(&coords);
+            match sense::id_at(bot, pos) {
+                Some(id) => say(bot, format!("{pos} is {}", id.trim_start_matches("minecraft:"))),
+                None => say(bot, format!("{pos} is not loaded")),
+            }
+        }
+        "!blocks" => {
+            let Some(kind) = words.next() else {
+                say(bot, "usage: !blocks <kind> [radius]");
+                return;
+            };
+            let radius: i32 = words.next().and_then(|word| word.parse().ok()).unwrap_or(16);
+            let kind = kind.trim_start_matches("minecraft:").to_owned();
+            let bot = bot.clone();
+            tokio::spawn(async move {
+                match sense::around_bot(&bot, radius, Some(&kind)) {
+                    Ok(found) if found.is_empty() => {
+                        say(&bot, format!("no {kind} within {radius} blocks"));
+                    }
+                    Ok(found) => {
+                        let nearest: Vec<String> = found
+                            .iter()
+                            .take(5)
+                            .map(|block| format!("{} {} {}", block.pos.x, block.pos.y, block.pos.z))
+                            .collect();
+                        say(&bot, format!(
+                            "{} {kind} within {radius} · nearest {}",
+                            found.len(),
+                            nearest.join(" | ")
+                        ));
+                    }
+                    Err(error) => say(&bot, format!("blocks failed: {error}")),
+                }
+            });
+        }
         _ if message.starts_with('!') => say(bot, format!("unknown command {command}; try !help")),
         _ if !message.is_empty() => say(bot, message),
         _ => {}

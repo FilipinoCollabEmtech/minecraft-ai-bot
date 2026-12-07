@@ -24,13 +24,13 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::Request,
+    extract::{Query, Request},
     http::{HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use azalea::Client;
+use azalea::{BlockPos, Client};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -68,7 +68,99 @@ pub fn router() -> Router {
         .route("/chat", post(chat_command))
         .route("/goto", post(goto))
         .route("/stop", post(stop))
+        .route("/block", get(block))
+        .route("/blocks", get(blocks))
         .layer(middleware::from_fn(cors))
+}
+
+#[derive(Deserialize)]
+struct BlockQuery {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+/// Registry id of one block. `id: null` means the chunk is not loaded.
+async fn block(Query(query): Query<BlockQuery>) -> Response {
+    let Some(bot) = client() else {
+        return unavailable();
+    };
+    let pos = BlockPos::new(
+        query.x.floor() as i32,
+        query.y.floor() as i32,
+        query.z.floor() as i32,
+    );
+    Json(json!({
+        "x": pos.x,
+        "y": pos.y,
+        "z": pos.z,
+        "id": sense::id_at(&bot, pos),
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct BlocksQuery {
+    x: f64,
+    y: f64,
+    z: f64,
+    #[serde(default = "default_radius")]
+    r: i32,
+    /// Optional registry id filter, with or without `minecraft:`.
+    kind: Option<String>,
+}
+
+fn default_radius() -> i32 {
+    16
+}
+
+/// Every matching block in a cube around the given position.
+///
+/// This is the polling entry point: one call, no snapshot file to parse.
+async fn blocks(Query(query): Query<BlocksQuery>) -> Response {
+    let Some(bot) = client() else {
+        return unavailable();
+    };
+    let center = BlockPos::new(
+        query.x.floor() as i32,
+        query.y.floor() as i32,
+        query.z.floor() as i32,
+    );
+
+    match sense::around(&bot, center, query.r, query.kind.as_deref()) {
+        Ok(found) => {
+            let mut counts: Vec<(&str, usize)> = Vec::new();
+            for block in &found {
+                match counts.iter_mut().find(|(id, _)| *id == block.short()) {
+                    Some((_, count)) => *count += 1,
+                    None => counts.push((block.short(), 1)),
+                }
+            }
+            counts.sort_by(|a, b| b.1.cmp(&a.1));
+
+            let list: Vec<Value> = found
+                .iter()
+                .map(|block| {
+                    json!({
+                        "x": block.pos.x,
+                        "y": block.pos.y,
+                        "z": block.pos.z,
+                        "id": block.id,
+                    })
+                })
+                .collect();
+
+            Json(json!({
+                "center": { "x": center.x, "y": center.y, "z": center.z },
+                "radius": query.r,
+                "count": found.len(),
+                "kinds": counts.iter().map(|(id, count)| json!({ "id": id, "count": count })).collect::<Vec<_>>(),
+                "blocks": list,
+            }))
+            .into_response()
+        }
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response(),
+    }
 }
 
 /// `file://` pages send `Origin: null`, so the viewer needs a wildcard. There
