@@ -8,13 +8,13 @@
 mod blocks;
 mod snapshot;
 
-pub use blocks::{around, around_bot, id_at};
+pub use blocks::{around, around_bot, face_rays, id_at, is_soft, sight_blocked, standable};
 pub use snapshot::{Nearby, Perception};
 
 use std::{
     sync::{
         LazyLock, RwLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Instant,
 };
@@ -45,6 +45,20 @@ static LATEST: LazyLock<RwLock<Option<std::sync::Arc<Perception>>>> =
     LazyLock::new(|| RwLock::new(None));
 static SAMPLES: AtomicU64 = AtomicU64::new(0);
 static STARTED: LazyLock<Instant> = LazyLock::new(Instant::now);
+/// Whether the client is currently in a world. A running job must not keep
+/// mining into a world that disconnected underneath it: every block read comes
+/// back unloaded and every break request goes nowhere.
+static ONLINE: AtomicBool = AtomicBool::new(false);
+
+/// Called from the client event handler on spawn and disconnect.
+pub fn set_online(online: bool) {
+    ONLINE.store(online, Ordering::Relaxed);
+}
+
+/// True between spawn and disconnect.
+pub fn online() -> bool {
+    ONLINE.load(Ordering::Relaxed)
+}
 
 /// Latest published snapshot, or `None` before the first sample.
 pub fn latest() -> Option<std::sync::Arc<Perception>> {

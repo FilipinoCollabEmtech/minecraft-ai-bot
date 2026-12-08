@@ -9,6 +9,7 @@ mod bot;
 mod config;
 mod control;
 mod hands;
+mod jobs;
 mod legs;
 mod sense;
 mod telemetry;

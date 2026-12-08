@@ -4,7 +4,9 @@
 
   const canvasHost = document.getElementById("viewport");
 
-  let scene, camera, renderer, worldGroup, botGroup, lineGroup, entityGroup;
+  let scene, camera, renderer, worldGroup, botGroup, lineGroup, entityGroup, overlayGroup;
+  /// Called with `{x, y, z}` when the user clicks a block in pick mode.
+  let pickHandler = null;
   let steveParts = null;
   let statusCanvas = null;
   let statusCtx = null;
@@ -98,7 +100,10 @@
   };
 
   function colorFor(name) {
+    // The exporter writes bare block ids (`oak_log`); the palette below is keyed
+    // with the namespace, so try both spellings before falling back to a hash.
     if (name in BLOCK_COLORS) return BLOCK_COLORS[name];
+    if (`minecraft:${name}` in BLOCK_COLORS) return BLOCK_COLORS[`minecraft:${name}`];
     let hash = 0;
     for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) | 0;
     const hue = Math.abs(hash % 360) / 360;
@@ -1013,8 +1018,10 @@
     worldGroup = new THREE.Group();
     lineGroup = new THREE.Group();
     entityGroup = new THREE.Group();
+    // Job markup lives outside worldGroup so a snapshot rebuild does not wipe it.
+    overlayGroup = new THREE.Group();
     botGroup = makeBotMarker();
-    scene.add(worldGroup, lineGroup, entityGroup, botGroup);
+    scene.add(worldGroup, lineGroup, entityGroup, overlayGroup, botGroup);
 
     bindControls();
     // Debug handle: jump the free camera to a coordinate from the console.
@@ -1025,6 +1032,15 @@
         camera.position.set(x, y, z);
         yaw = THREE.MathUtils.degToRad(yawDeg);
         pitch = THREE.MathUtils.degToRad(pitchDeg);
+      },
+      /// Block under a screen point, or null.
+      cellAt,
+      /// Colour marks over the world: `{cell:[x,y,z], color}` for one block,
+      /// `{min:[..], max:[..], color}` for a region.
+      setOverlay,
+      /// Route the next click on the world to `fn(cell)`. Pass null to stop.
+      onPick(fn) {
+        pickHandler = fn;
       },
     };
     window.addEventListener("resize", onResize);
@@ -1060,15 +1076,28 @@
     const el = renderer.domElement;
     let dragging = false;
     let lastX = 0, lastY = 0;
+    let travel = 0;
 
     el.addEventListener("mousedown", e => {
       if (e.button !== 0) return;
       dragging = true;
+      travel = 0;
       lastX = e.clientX; lastY = e.clientY;
     });
-    window.addEventListener("mouseup", () => { dragging = false; });
+    window.addEventListener("mouseup", e => {
+      const wasDragging = dragging;
+      dragging = false;
+      // A click is a press that did not pan the camera: that is the one the job
+      // builder wants, and the only case where the block under the cursor is
+      // still the block the user aimed at.
+      if (wasDragging && travel < 5 && pickHandler) {
+        const cell = cellAt(e.clientX, e.clientY);
+        if (cell) pickHandler(cell);
+      }
+    });
     window.addEventListener("mousemove", e => {
       if (!dragging) return;
+      travel += Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY);
       yaw -= (e.clientX - lastX) * 0.004;
       pitch -= (e.clientY - lastY) * 0.004;
       pitch = Math.max(-1.5, Math.min(1.5, pitch));
@@ -1212,7 +1241,7 @@
           const key = (idx << 6) | mask;
           let entry = instances.get(key);
           if (!entry) {
-            entry = { name: palette[idx], mask, data: [], count: 0 };
+            entry = { name: palette[idx], mask, data: [], cells: [], count: 0 };
             instances.set(key, entry);
           }
           // Column-major translation, written straight into the instance
@@ -1223,6 +1252,9 @@
             0, 0, 1, 0,
             worldX + 0.5, y + 0.5, worldZ + 0.5, 1
           );
+          // Kept for picking: a ray hits an instance index, and the job builder
+          // needs the block coordinate behind it.
+          entry.cells.push(worldX, y, worldZ);
           entry.count++;
         }
       }
@@ -1247,6 +1279,7 @@
       const mesh = new THREE.InstancedMesh(geom, mat, entry.count);
       mesh.instanceMatrix.array.set(entry.data);
       mesh.instanceMatrix.needsUpdate = true;
+      mesh.userData.cells = new Int32Array(entry.cells);
       mesh.renderOrder = isTranslucentBlock(entry.name) ? 2 : 0;
       worldGroup.add(mesh);
     }
@@ -1294,6 +1327,108 @@
       }
     } else {
       botGroup.visible = false;
+    }
+  }
+
+  /// Block under a screen point, or null when the ray misses the exported world.
+  ///
+  /// Every block is drawn as an instance of a shared geometry, so the hit gives
+  /// an instance index; the mesh carries the cell it belongs to, built alongside
+  /// the instance matrix.
+  function cellAt(clientX, clientY) {
+    if (!renderer) return null;
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(ndc, camera);
+    const hits = raycaster.intersectObjects(worldGroup.children, false);
+    if (hits.length === 0) return null;
+
+    const hit = hits[0];
+    const cells = hit.object.userData.cells;
+    if (cells && hit.instanceId !== undefined) {
+      const at = hit.instanceId * 3;
+      return { x: cells[at], y: cells[at + 1], z: cells[at + 2] };
+    }
+
+    // Un-instanced fallback: step back along the face normal so a hit exactly on
+    // a face plane lands in the block it belongs to, not the neighbour.
+    const point = hit.point;
+    const normal = hit.face?.normal;
+    return {
+      x: Math.floor(normal && Math.abs(normal.x) > 0.5 ? point.x - normal.x * 0.5 : point.x),
+      y: Math.floor(normal && Math.abs(normal.y) > 0.5 ? point.y - normal.y * 0.5 : point.y),
+      z: Math.floor(normal && Math.abs(normal.z) > 0.5 ? point.z - normal.z * 0.5 : point.z),
+    };
+  }
+
+  const overlayMaterials = new Map();
+
+  function overlayMaterial(color, opacity) {
+    const key = `${color}:${opacity}`;
+    let material = overlayMaterials.get(key);
+    if (!material) {
+      material = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+      });
+      overlayMaterials.set(key, material);
+    }
+    return material;
+  }
+
+  /// Replace the job markup drawn over the world.
+  ///
+  /// Marks are `{cell:[x,y,z], color}` for one block and
+  /// `{min:[x,y,z], max:[x,y,z], color}` for a region, so the panel can show a
+  /// sapling area, its spots and both chests at once in different colours.
+  function setOverlay(marks) {
+    if (!overlayGroup) return;
+    for (const child of [...overlayGroup.children]) {
+      overlayGroup.remove(child);
+      child.geometry?.dispose();
+    }
+
+    for (const mark of marks || []) {
+      const color = mark.color ?? 0x63e6ff;
+      if (Array.isArray(mark.min) && Array.isArray(mark.max)) {
+        const size = new THREE.Vector3(
+          Math.abs(mark.max[0] - mark.min[0]) + 1,
+          Math.abs(mark.max[1] - mark.min[1]) + 1,
+          Math.abs(mark.max[2] - mark.min[2]) + 1
+        );
+        const centre = new THREE.Vector3(
+          (mark.min[0] + mark.max[0]) / 2 + 0.5,
+          (mark.min[1] + mark.max[1]) / 2 + 0.5,
+          (mark.min[2] + mark.max[2]) / 2 + 0.5
+        );
+        const box = new THREE.BoxGeometry(size.x, size.y, size.z);
+        const fill = new THREE.Mesh(box, overlayMaterial(color, 0.07));
+        fill.position.copy(centre);
+        const edges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(box),
+          new THREE.LineBasicMaterial({ color })
+        );
+        edges.position.copy(centre);
+        overlayGroup.add(fill, edges);
+      } else if (Array.isArray(mark.cell)) {
+        const [x, y, z] = mark.cell;
+        const box = new THREE.BoxGeometry(1.03, 1.03, 1.03);
+        const fill = new THREE.Mesh(box, overlayMaterial(color, 0.5));
+        fill.position.set(x + 0.5, y + 0.5, z + 0.5);
+        const edges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(box),
+          new THREE.LineBasicMaterial({ color })
+        );
+        edges.position.copy(fill.position);
+        overlayGroup.add(fill, edges);
+      }
     }
   }
 

@@ -30,6 +30,11 @@ const MINE_TIMEOUT: Duration = Duration::from_secs(20);
 /// The look direction is applied by an event on the next ticks, and the
 /// crosshair raycast follows it.
 const AIM_TICKS: usize = 3;
+/// The local world changes the moment the client finishes its swing, but the
+/// server decides whether the break was legal. A refused break is answered with
+/// an ack plus the old block state, which puts the block back a few ticks
+/// later; watching for that turn keeps a job from counting a phantom harvest.
+const SETTLE_TICKS: usize = 20;
 /// How far in front of the face centre to aim, in blocks. Small on purpose:
 /// the aim point must be strictly inside the block so the ray enters through
 /// that face, but a deeper point makes the entry point slide sideways when the
@@ -52,32 +57,95 @@ pub struct Mined {
     pub id: String,
 }
 
+/// Why a break did not happen.
+///
+/// The variants exist because the caller acts on them: a [`MineError::Hidden`]
+/// names the block in the way, so a woodcutter can clear a leaf instead of
+/// giving up, while [`MineError::Refused`] means the server took the swing and
+/// nothing came of it.
+#[derive(Debug)]
+pub enum MineError {
+    /// The chunk holding `pos` has not been sent.
+    Unloaded(BlockPos),
+    /// Something got there first.
+    AlreadyAir(BlockPos),
+    /// Outside the 4-block reach the server enforces.
+    OutOfReach { pos: BlockPos, reach: f64 },
+    /// A face-by-face sweep found no view of `pos`; `blocker` is what the ray
+    /// hit instead.
+    Hidden {
+        pos: BlockPos,
+        id: String,
+        blocker: BlockPos,
+        blocker_id: String,
+    },
+    /// The crosshair never landed on `pos` on any face.
+    NoSight { pos: BlockPos, id: String },
+    /// Mining ran and stopped without the block changing.
+    Refused { pos: BlockPos, id: String },
+    /// The swing started and the block outlasted [`MINE_TIMEOUT`].
+    Timeout { pos: BlockPos, id: String },
+    /// The client has no local entity yet.
+    NoEye,
+}
+
+impl std::fmt::Display for MineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unloaded(pos) => write!(f, "chunk at {pos} is not loaded"),
+            Self::AlreadyAir(pos) => write!(f, "{pos} is already air"),
+            Self::OutOfReach { pos, reach } => {
+                write!(f, "{pos} is {reach:.1}m away (reach {REACH:.0})")
+            }
+            Self::Hidden {
+                pos,
+                id,
+                blocker,
+                blocker_id,
+            } => write!(
+                f,
+                "{pos} ({id}) is hidden behind {blocker} ({blocker_id})"
+            ),
+            Self::NoSight { pos, id } => write!(f, "{pos} ({id}) has no visible face"),
+            Self::Refused { pos, id } => write!(f, "{pos} ({id}) did not break"),
+            Self::Timeout { pos, id } => {
+                write!(f, "mining {pos} ({id}) did not finish in {MINE_TIMEOUT:?}")
+            }
+            Self::NoEye => write!(f, "no eye position"),
+        }
+    }
+}
+
 /// Break the block at `pos`.
-pub async fn block(bot: &Client, pos: BlockPos) -> Result<Mined, String> {
+pub async fn block(bot: &Client, pos: BlockPos) -> Result<Mined, MineError> {
     let id = block_id(bot, pos);
     if id == "unknown" {
-        return Err(format!("chunk at {pos} is not loaded"));
+        return Err(MineError::Unloaded(pos));
     }
     if is_air(&id) {
-        return Err(format!("{pos} is already air"));
+        return Err(MineError::AlreadyAir(pos));
     }
 
-    let reach = reach_to(bot, pos)?;
+    let reach = reach_to(bot, pos).map_err(|_| MineError::NoEye)?;
     if reach > REACH {
-        return Err(format!("{pos} is {reach:.1}m away (reach {REACH:.0})"));
+        return Err(MineError::OutOfReach { pos, reach });
     }
 
     pick_tool(bot, pos);
 
-    let mut blocked_by = None;
+    let mut hidden = None;
+    let mut no_sight = false;
     for _ in 0..2 {
         match aim_at(bot, pos).await {
             Ok(()) => {}
-            Err(Blocker::HiddenBy(blocker)) => {
-                blocked_by = Some(blocker);
+            Err(Blocker::HiddenBy(blocker, blocker_id)) => {
+                hidden = Some((blocker, blocker_id));
                 continue;
             }
-            Err(Blocker::Nothing) => continue,
+            Err(Blocker::Nothing) => {
+                no_sight = true;
+                continue;
+            }
         }
 
         bot.start_mining(pos);
@@ -91,31 +159,52 @@ pub async fn block(bot: &Client, pos: BlockPos) -> Result<Mined, String> {
         let mut saw_mining = false;
         loop {
             if block_id(bot, pos) != id {
+                // The client finished its swing. Give the server the few ticks
+                // it needs to either confirm the break or put the block back.
+                for _ in 0..SETTLE_TICKS {
+                    bot.wait_ticks(1).await;
+                    let current = block_id(bot, pos);
+                    if current == "unknown" {
+                        // The chunk went away under the swing: a disconnect, not
+                        // a break. Accepting this is how a bot that had just been
+                        // kicked counted leaves it never touched.
+                        return Err(MineError::Unloaded(pos));
+                    }
+                    if current == id {
+                        return Err(MineError::Refused { pos, id });
+                    }
+                }
                 return Ok(Mined { pos, id });
             }
             if bot.is_mining() {
                 saw_mining = true;
             } else if saw_mining {
-                return Err(format!("{pos} ({id}) did not break"));
+                return Err(MineError::Refused { pos, id });
             }
             if Instant::now() > deadline {
-                return Err(format!("mining {pos} did not finish in {MINE_TIMEOUT:?}"));
+                return Err(MineError::Timeout { pos, id });
             }
             bot.wait_ticks(1).await;
         }
     }
 
-    Err(match blocked_by {
+    Err(match hidden {
         // Naming the occluder is what makes this fixable: the caller either
         // mines it first or moves somewhere the face is visible.
-        Some(blocker) => format!("{pos} ({id}) is hidden behind {blocker}"),
-        None => format!("{pos} ({id}) did not break"),
+        Some((blocker, blocker_id)) => MineError::Hidden {
+            pos,
+            id,
+            blocker,
+            blocker_id,
+        },
+        None if no_sight => MineError::NoSight { pos, id },
+        None => MineError::Refused { pos, id },
     })
 }
 
 enum Blocker {
     /// Another block intercepts the ray on every face.
-    HiddenBy(BlockPos),
+    HiddenBy(BlockPos, String),
     /// No face produced a crosshair hit at all.
     Nothing,
 }
@@ -145,13 +234,13 @@ async fn aim_at(bot: &Client, pos: BlockPos) -> Result<(), Blocker> {
 
         match crosshair(bot) {
             Some(hit) if hit.block_pos == pos => return Ok(()),
-            Some(hit) => blocker = Some(hit.block_pos),
+            Some(hit) => blocker = Some((hit.block_pos, block_id(bot, hit.block_pos))),
             None => {}
         }
     }
 
     Err(match blocker {
-        Some(blocker) => Blocker::HiddenBy(blocker),
+        Some((blocker, blocker_id)) => Blocker::HiddenBy(blocker, blocker_id),
         None => Blocker::Nothing,
     })
 }
@@ -222,6 +311,10 @@ fn pick_tool(bot: &Client, pos: BlockPos) {
         return;
     };
     if best.percentage_per_tick > 0.0 {
-        bot.set_selected_hotbar_slot(best.index as u8);
+        // Same trap as select_hotbar: azalea panics on an index outside 0..=8.
+        let index = best.index as u8;
+        if index <= 8 {
+            bot.set_selected_hotbar_slot(index);
+        }
     }
 }

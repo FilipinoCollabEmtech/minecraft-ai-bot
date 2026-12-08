@@ -11,20 +11,28 @@
 //! | GET    | /state  | –                          | perception + busy + inventory   |
 //! | POST   | /chat   | `{"text": "!stats"}`       | runs a command as if chat sent it|
 //! | POST   | /goto   | `{"x":0.0,"y":64.0,"z":0.0}`| starts a chained trip           |
-//! | POST   | /stop   | –                          | cancels movement                |
+//! | POST   | /stop   | –                          | cancels movement and the job    |
+//! | GET    | /block  | `?x=&y=&z=`                | id of one block                  |
+//! | GET    | /blocks | `?x=&y=&z=&r=&kind=`       | matching blocks in a cube        |
+//! | GET    | /jobs   | –                          | saved jobs and which is running  |
+//! | POST   | /jobs/{id}/start | –                 | run a saved job                  |
+//! | POST   | /jobs/{id}/stop  | –                 | stop the running job             |
+//! | GET    | /config | –                          | raw `config/jobs.json`           |
+//! | POST   | /config | `{"jobs":[…]}`             | validate and save the job file   |
 //!
 //! `/chat` exists so development does not need a second player typing in the
-//! game. The viewer's real contract (`/config`, `/jobs/...`) lands here too when
-//! the job runner does.
+//! game. `/config` is the viewer's write path: a `file://` page cannot touch
+//! the disk, so the page posts the job and the bot saves it.
 
 use std::{
+    fs,
     net::SocketAddr,
     sync::RwLock,
 };
 
 use axum::{
     Json, Router,
-    extract::{Query, Request},
+    extract::{Path, Query, Request},
     http::{HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -34,7 +42,7 @@ use azalea::{BlockPos, Client};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{legs, sense};
+use crate::{jobs, legs, sense};
 
 /// The most recent client. Set on spawn; `Client` is a cheap handle, so it is
 /// cloned out rather than held across awaits.
@@ -70,6 +78,10 @@ pub fn router() -> Router {
         .route("/stop", post(stop))
         .route("/block", get(block))
         .route("/blocks", get(blocks))
+        .route("/jobs", get(jobs_list))
+        .route("/jobs/{id}/start", post(job_start))
+        .route("/jobs/{id}/stop", post(job_stop))
+        .route("/config", get(config_get).post(config_put))
         .layer(middleware::from_fn(cors))
 }
 
@@ -195,6 +207,24 @@ async fn state() -> Json<Value> {
         return Json(json!({ "online": false, "busy": legs::is_busy() }));
     };
 
+    // Gameplay mode and instant-break are the two facts that decide whether the
+    // server will accept a break at all. They are cheap component reads and
+    // belong next to the position, not behind a debug command.
+    let (gamemode, instant_break) = match client() {
+        Some(bot) => {
+            let mode = bot
+                .component::<azalea::core::game_type::GameMode>()
+                .map(|mode| format!("{mode:?}"))
+                .unwrap_or_else(|_| "unknown".to_owned());
+            let instant = bot
+                .component::<azalea::entity::PlayerAbilities>()
+                .map(|abilities| abilities.instant_break)
+                .unwrap_or(false);
+            (mode, instant)
+        }
+        None => ("unknown".to_owned(), false),
+    };
+
     let inventory: Vec<Value> = perception
         .slots
         .iter()
@@ -240,6 +270,8 @@ async fn state() -> Json<Value> {
             "on_ground": perception.on_ground,
             "fall_distance": perception.fall_distance,
             "selected_hotbar": perception.selected_hotbar,
+            "gamemode": gamemode,
+            "instant_break": instant_break,
         },
         "inventory": inventory,
         "nearby": nearby,
@@ -259,7 +291,7 @@ async fn chat_command(Json(body): Json<ChatBody>) -> Response {
     if text.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "empty text" }))).into_response();
     }
-    crate::bot::dispatch(&bot, &text).await;
+    crate::bot::dispatch(&bot, &text, crate::bot::Source::Api).await;
     Json(json!({ "ok": true, "text": text })).into_response()
 }
 
@@ -282,7 +314,8 @@ async fn goto(Json(body): Json<GotoBody>) -> Response {
 
     // One code path with chat: the command router owns starting, reporting and
     // cancelling trips.
-    crate::bot::dispatch(&bot, &format!("!goto {} {} {}", goal.x, goal.y, goal.z)).await;
+    crate::bot::dispatch(&bot, &format!("!goto {} {} {}", goal.x, goal.y, goal.z), crate::bot::Source::Api)
+        .await;
 
     Json(json!({ "ok": true, "goal": { "x": goal.x, "y": goal.y, "z": goal.z } })).into_response()
 }
@@ -291,6 +324,154 @@ async fn stop() -> Response {
     let Some(bot) = client() else {
         return unavailable();
     };
-    crate::bot::dispatch(&bot, "!stop").await;
+    crate::bot::dispatch(&bot, "!stop", crate::bot::Source::Api).await;
     Json(json!({ "ok": true })).into_response()
+}
+
+/// One saved job as the viewer sees it, shaped exactly like the file it is read
+/// from. The viewer edits this object and posts it back, so a key that differs
+/// between the two directions silently produces an unrunnable job: `spots` was
+/// written where the loader wanted `sapling_spots`.
+fn job_json(job: &jobs::JobSpec) -> Value {
+    json!({
+        "id": job.id,
+        "skill": format!("{:?}", job.skill).to_lowercase(),
+        "enabled": job.enabled,
+        "sapling_spots": job.sapling_spots,
+        "sapling_area": job.sapling_area.map(|area| json!({
+            "min": area.min,
+            "max": area.max,
+        })),
+        "chests": {
+            "necessities": job.chests.necessities,
+            "dropoff": job.chests.dropoff,
+        },
+        "limits": {
+            "max_trees": job.limits.max_trees,
+            "sapling_batch": job.limits.sapling_batch,
+            "deposit_at_slots": job.limits.deposit_at_slots,
+        },
+    })
+}
+
+async fn jobs_list() -> Json<Value> {
+    match jobs::load() {
+        Ok(list) => Json(json!({
+            "path": jobs::JOBS_PATH,
+            "running": jobs::running(),
+            "jobs": list.iter().map(job_json).collect::<Vec<_>>(),
+        })),
+        Err(error) => Json(json!({
+            "path": jobs::JOBS_PATH,
+            "running": jobs::running(),
+            "jobs": [],
+            "error": error,
+        })),
+    }
+}
+
+async fn job_start(Path(id): Path<String>) -> Response {
+    let Some(bot) = client() else {
+        return unavailable();
+    };
+    match jobs::start(&bot, &id) {
+        Ok(()) => Json(json!({ "ok": true, "running": id })).into_response(),
+        Err(error) => {
+            (StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response()
+        }
+    }
+}
+
+async fn job_stop(Path(id): Path<String>) -> Response {
+    let running = jobs::running();
+    jobs::stop();
+    Json(json!({ "ok": true, "stopping": running.unwrap_or(id) })).into_response()
+}
+
+async fn config_get() -> Response {
+    match fs::read_to_string(jobs::JOBS_PATH) {
+        Ok(text) => (
+            [(header::CONTENT_TYPE, HeaderValue::from_static("application/json"))],
+            text,
+        )
+            .into_response(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Json(json!({ "jobs": [] })).into_response()
+        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": error.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+/// Save the viewer's job file.
+///
+/// Validated before it is written: a job whose spots fall outside its area, or
+/// with no spots at all, is a job that fails twenty minutes into a farm run, and
+/// the person who drew it is still here now.
+async fn config_put(body: String) -> Response {
+    let parsed: jobs::JobsFile = match serde_json::from_str(&body) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("invalid json: {error}") })),
+            )
+                .into_response();
+        }
+    };
+
+    let mut problems = Vec::new();
+    for job in &parsed.jobs {
+        problems.extend(job.validate().into_iter().map(|p| format!("{}: {p}", job.id)));
+    }
+    if !problems.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": problems.join("; ") })),
+        )
+            .into_response();
+    }
+
+    let text = match serde_json::to_string_pretty(&json!({ "jobs": parsed.jobs.iter().map(job_json).collect::<Vec<_>>() })) {
+        Ok(text) => text,
+        Err(error) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": error.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    if let Some(parent) = std::path::Path::new(jobs::JOBS_PATH).parent()
+        && !parent.as_os_str().is_empty()
+        && let Err(error) = fs::create_dir_all(parent)
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("create {}: {error}", parent.display()) })),
+        )
+            .into_response();
+    }
+
+    // Write beside the target and rename: a reader must never see half a file,
+    // and the bot reloads this on every `!job`.
+    let tmp = format!("{}.tmp", jobs::JOBS_PATH);
+    if let Err(error) = fs::write(&tmp, &text).and_then(|()| fs::rename(&tmp, jobs::JOBS_PATH)) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("write {}: {error}", jobs::JOBS_PATH) })),
+        )
+            .into_response();
+    }
+
+    Json(json!({
+        "ok": true,
+        "path": jobs::JOBS_PATH,
+        "count": parsed.jobs.len(),
+    }))
+    .into_response()
 }

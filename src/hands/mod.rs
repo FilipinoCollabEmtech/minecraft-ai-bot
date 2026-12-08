@@ -6,6 +6,9 @@
 //! — so an interaction the server rejects fails silently. Verification is what
 //! turns that into a value the job loop can act on.
 
+pub mod approach;
+pub mod chest;
+pub mod hotbar;
 pub mod mine;
 pub mod place;
 
@@ -16,14 +19,19 @@ use azalea::{
 };
 
 /// Registry ids of every kind of air.
-pub const AIR: [&str; 3] = [
-    "minecraft:air",
-    "minecraft:cave_air",
-    "minecraft:void_air",
-];
+///
+/// `BlockTrait::id()` returns the id without its namespace (`"air"`, not
+/// `"minecraft:air"`), unlike `ItemKind::to_str()`. Both spellings are accepted
+/// here because callers pass ids from both sources.
+pub const AIR: [&str; 3] = ["air", "cave_air", "void_air"];
 
 pub fn is_air(id: &str) -> bool {
-    AIR.contains(&id)
+    AIR.contains(&id.trim_start_matches("minecraft:"))
+}
+
+/// Registry id without the namespace, for the short ids block lookups return.
+pub fn bare(id: &str) -> &str {
+    id.trim_start_matches("minecraft:")
 }
 
 /// Registry id of the block at `pos`, or `"unknown"` when the chunk is not

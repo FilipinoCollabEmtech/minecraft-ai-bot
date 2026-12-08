@@ -11,7 +11,10 @@
 use std::{
     collections::HashMap,
     fs,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -27,8 +30,9 @@ use azalea::{
     local_player::Hunger,
     physics::PhysicsSystems,
     player::GameProfileComponent,
-    world::{World, WorldName, Worlds},
+    world::{Chunk, WorldName, Worlds},
 };
+use parking_lot::RwLock;
 use serde_json::{Value, json};
 
 const OUTPUT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/viewer/world_state.js");
@@ -137,9 +141,34 @@ fn export_world(
     entities.sort_by(|a, b| a.distance.total_cmp(&b.distance));
     entities.truncate(MAX_ENTITIES);
 
+    // Hold the world lock only long enough to clone the chunk handles. The scan
+    // itself runs without it: keeping the world read for the whole 211k-block
+    // walk starves the packet thread, pushes `GameTick` more than ten ticks
+    // behind, and that lag is what makes the server refuse a break the client
+    // already thinks it finished.
+    let (min_y, y_min, y_max, chunks) = {
+        let world = world.read();
+        let min_y = world.chunks.min_y();
+        let world_top = min_y + world.chunks.height() as i32 - 1;
+        let bot_y = frame.y.floor() as i32;
+        let y_min = (bot_y - BELOW_BOT).max(min_y);
+        let y_max = (bot_y + ABOVE_BOT).min(world_top);
+
+        let mut chunks = Vec::new();
+        for dz in -CHUNK_RADIUS..=CHUNK_RADIUS {
+            for dx in -CHUNK_RADIUS..=CHUNK_RADIUS {
+                let chunk_pos = ChunkPos::new(frame.center.x + dx, frame.center.z + dz);
+                if let Some(chunk) = world.chunks.get(&chunk_pos) {
+                    chunks.push((chunk_pos, chunk));
+                }
+            }
+        }
+        (min_y, y_min, y_max, chunks)
+    };
+
     std::thread::spawn(move || {
         let _guard = ExportGuard;
-        let snapshot = build_snapshot(&world.read(), &frame, &entities);
+        let snapshot = build_snapshot(&chunks, min_y, y_min, y_max, &frame, &entities);
         write_snapshot(&snapshot.to_string());
     });
 }
@@ -179,26 +208,25 @@ struct EntityFrame {
     distance: f64,
 }
 
-fn build_snapshot(world: &World, frame: &Frame, entities: &[EntityFrame]) -> Value {
-    let min_y = world.chunks.min_y();
-    let world_top = min_y + world.chunks.height() as i32 - 1;
-    let bot_y = frame.y.floor() as i32;
-    let y_min = (bot_y - BELOW_BOT).max(min_y);
-    let y_max = (bot_y + ABOVE_BOT).min(world_top);
-
-    let mut palette: Vec<&'static str> = vec!["minecraft:air"];
+fn build_snapshot(
+    chunks: &[(ChunkPos, Arc<RwLock<Chunk>>)],
+    min_y: i32,
+    y_min: i32,
+    y_max: i32,
+    frame: &Frame,
+    entities: &[EntityFrame],
+) -> Value {
+    // `BlockTrait::id()` is the short id (`"air"`), so the reserved slot must
+    // match that spelling or every air block gets a palette entry of its own and
+    // every layer reports as populated.
+    let mut palette: Vec<&'static str> = vec!["air"];
     let mut palette_indexes: HashMap<&'static str, usize> =
-        HashMap::from([("minecraft:air", 0usize)]);
-    let mut chunks = Vec::new();
+        HashMap::from([("air", 0usize)]);
+    let mut exported = Vec::new();
 
-    for dz in -CHUNK_RADIUS..=CHUNK_RADIUS {
-        for dx in -CHUNK_RADIUS..=CHUNK_RADIUS {
-            let chunk_pos = ChunkPos::new(frame.center.x + dx, frame.center.z + dz);
-            let Some(chunk) = world.chunks.get(&chunk_pos) else {
-                continue;
-            };
-            let chunk = chunk.read();
-            let mut layers = Vec::new();
+    for (chunk_pos, chunk) in chunks {
+        let chunk = chunk.read();
+        let mut layers = Vec::new();
 
             for y in y_min..=y_max {
                 let mut data = String::with_capacity(512);
@@ -212,7 +240,7 @@ fn build_snapshot(world: &World, frame: &Frame, entities: &[EntityFrame]) -> Val
                         let name = chunk
                             .get_block_state(&block_pos, min_y)
                             .map(|state| state.to_trait().id())
-                            .unwrap_or("minecraft:air");
+                            .unwrap_or("air");
                         let index = index_for(name, &mut palette, &mut palette_indexes);
                         if index != 0 {
                             has_blocks = true;
@@ -228,8 +256,7 @@ fn build_snapshot(world: &World, frame: &Frame, entities: &[EntityFrame]) -> Val
                 }
             }
 
-            chunks.push(json!({ "x": chunk_pos.x, "z": chunk_pos.z, "layers": layers }));
-        }
+        exported.push(json!({ "x": chunk_pos.x, "z": chunk_pos.z, "layers": layers }));
     }
 
     let updated = SystemTime::now()
@@ -263,9 +290,9 @@ fn build_snapshot(world: &World, frame: &Frame, entities: &[EntityFrame]) -> Val
         "y_min": y_min,
         "y_max": y_max,
         "sense": sense_json,
-        "chunk_count": chunks.len(),
+        "chunk_count": exported.len(),
         "palette": palette,
-        "chunks": chunks,
+        "chunks": exported,
         "entities": entities
             .iter()
             .map(|entity| json!({

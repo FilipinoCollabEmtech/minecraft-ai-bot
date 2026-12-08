@@ -1,0 +1,27 @@
+{
+  "jobs": [
+    {
+      "id": "oak-north",
+      "skill": "woodcutter",
+      "enabled": true,
+      "sapling_area": {
+        "min": [-54, 63, 36],
+        "max": [-46, 68, 44]
+      },
+      "sapling_spots": [
+        [-51, 63, 37],
+        [-49, 63, 37],
+        [-51, 63, 40]
+      ],
+      "chests": {
+        "necessities": null,
+        "dropoff": null
+      },
+      "limits": {
+        "max_trees": 0,
+        "sapling_batch": 16,
+        "deposit_at_slots": 28
+      }
+    }
+  ]
+}

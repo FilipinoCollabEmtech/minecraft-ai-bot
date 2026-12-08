@@ -33,6 +33,10 @@ Polygate.exe
 viewer/world_state.js
 viewer/world_state.js.tmp
 
+# Saved farm jobs: one world's coordinates, not the code that runs them
+config/jobs.json
+config/jobs.json.tmp
+
 # Environment
 .env
 *.local

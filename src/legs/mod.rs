@@ -34,6 +34,10 @@ const MAX_ATTEMPTS: u32 = 12;
 /// Consecutive stalls at one waypoint before the trip is abandoned.
 const MAX_STALLS_PER_WAYPOINT: u32 = 3;
 const RETREAT_DISTANCE: f64 = 3.0;
+/// One waypoint is at most a bubble away. Twice the time a 32-block walk can
+/// honestly take is already generous, and it bounds a pathfinder loop that never
+/// settles.
+const ATTEMPT_TTL: Duration = Duration::from_secs(20);
 
 #[derive(Debug)]
 pub struct GotoReport {
@@ -156,11 +160,22 @@ async fn step(bot: &Client, goal: BlockPos) -> StepOutcome {
     let watchdog = unstick::watch_stall(bot.clone());
     tokio::pin!(watchdog);
 
+    // A hard cap on one attempt. The executor can sit in a replan/execute loop
+    // that never resolves and never looks stalled (each replan briefly clears
+    // "executing", and patching jiggles the bot enough to look like movement).
+    let ttl = tokio::time::sleep(ATTEMPT_TTL);
+    tokio::pin!(ttl);
+
     tokio::select! {
         _ = &mut goto => {}
         _ = &mut watchdog => {
             bot.force_stop_pathfinding();
             // Let the cancelled goto unwind so the next one starts clean.
+            (&mut goto).await;
+            return StepOutcome::Stalled;
+        }
+        _ = &mut ttl => {
+            bot.force_stop_pathfinding();
             (&mut goto).await;
             return StepOutcome::Stalled;
         }

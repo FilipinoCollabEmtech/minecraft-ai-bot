@@ -1,7 +1,7 @@
 # Minecraft AI Bot — Build Agenda
 
 Living plan. Tick phases as they land; append to the progress log at the bottom.
-Last updated: Phase 3a (hands: mine + place, aim verified), server keeper.
+Last updated: Phase 6 in live verification; `!sight` face diagnostics; leg attempt TTL.
 
 ---
 
@@ -175,37 +175,42 @@ Root files: `config/jobs.json` (bot-owned, viewer-written via API), `viewer/`, `
 
 ## 6. Config contract
 
-`config/jobs.json` — validated on write and on hot reload. The bot keeps running its current
-job until a new config validates, so a bad save cannot strand it mid-tree.
+`config/jobs.json` — validated on write and when a job starts. A save that fails validation is
+rejected with the reason; the file on disk is only replaced by a write that parsed and validated
+(atomic write beside the target, then rename), so a bad save cannot leave the bot with half a
+config.
 
 ```json
 {
-  "bots": {
-    "JaxBot": {
-      "jobs": [{
-        "id": "woodcutter-1",
-        "type": "woodcutter",
-        "enabled": true,
-        "zones": {
-          "area":    { "min": [10, 63, 10], "max": [30, 70, 30] },
-          "spots":   [[12, 64, 12], [14, 64, 12]],
-          "dirt":    [[12, 63, 12], [14, 63, 12]],
-          "necessities": [8, 64, 8],
-          "dropoff":     [8, 64, 20]
-        },
-        "settings": { "sapling": "oak_sapling", "deposit_at": 28, "food_below": 15 }
-      }]
+  "jobs": [
+    {
+      "id": "oak-north",
+      "skill": "woodcutter",
+      "enabled": true,
+      "sapling_area": { "min": [-54, 63, 36], "max": [-46, 68, 44] },
+      "sapling_spots": [[-51, 63, 37], [-49, 63, 37]],
+      "chests": { "necessities": [-48, 64, 30], "dropoff": [-56, 64, 30] },
+      "limits": { "max_trees": 0, "sapling_batch": 16, "deposit_at_slots": 28 }
     }
-  }
+  ]
 }
 ```
 
-Validation rules:
+- `sapling_spots` are **dirt blocks**; the sapling goes on the `Up` face, so the tree occupies the
+  cell above.
+- `sapling_area` is the whole farm, used to reject spots and to bound scans. Optional; absent means
+  "no bound".
+- `chests` entries are optional. No `necessities` means the bot will not restock and reports when
+  it runs out; no `dropoff` means it never deposits.
+- `limits.max_trees = 0` runs until stopped. `deposit_at_slots` is out of 36.
+- Unknown fields are ignored by serde; a typo in a field name is a silently unused setting, so the
+  viewer is the only writer.
 
-- every `spots[i]` sits directly above `dirt[i]`;
-- every spot is inside `area`;
-- both chests are known to be chest blocks in the world when the job starts (warn, don't fail);
-- `deposit_at` ≤ 33, `food_below` ≤ 20.
+Validation: every spot inside `sapling_area` when that is set; at least one spot; area volume under
+a million blocks. Chest block-type checks are not enforced — a chest that is not a chest fails at
+open time, with the position in the message.
+
+`config/jobs.json` is git-ignored; `config/jobs.example.json` is the committed shape.
 
 ## 7. HTTP API
 
@@ -220,10 +225,11 @@ surface; no remote exposure.
 | POST | `/stop` | cancel movement |
 | GET | `/block?x&y&z` | registry id of one block; `null` = chunk not loaded |
 | GET | `/blocks?x&y&z&r=16&kind=oak_log` | every matching block in a cube, with per-kind counts |
-| GET | `/config` | current jobs JSON *(Phase 4)* |
-| POST | `/config` | save + validate + hot reload *(Phase 4)* |
-| POST | `/jobs/{id}/start` | start a job *(Phase 4)* |
-| POST | `/jobs/{id}/stop` | stop a job *(Phase 4)* |
+| GET | `/config` | current jobs JSON |
+| POST | `/config` | validate, save, return problems inline |
+| GET | `/jobs` | saved jobs, each with its skill and spot count, plus `running` |
+| POST | `/jobs/{id}/start` | start a job; `409` with the reason if it cannot |
+| POST | `/jobs/{id}/stop` | stop the running job |
 
 `/state` also replaces the `world_state.js` script-tag polling for the viewer (kept as offline
 fallback). `/chat` exists so development never needs a second player in the game; it and `/goto`
@@ -273,25 +279,36 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   *Test:* 20-block goto within 1 block; 200-block target chains bubbles; pit triggers unstick
   once; 5-block drop refused without a bucket.
   *Landed:* code complete and green; live proof pending the server being awake.
-- [~] **Phase 3 — Hands**
+- [x] **Phase 3 — Hands**
   `hands/*`, `!mine`, `!place`, `!chest <pos> [item] [n]`, `!drop <pos>`, durability checks.
   *Test:* mine yields drop; place lands on the aimed face; chest take/deposit exact counts;
   worn axe swapped or reported.
   *Landed:* `mine` (aim → crosshair verify → mine → block-id compare → retry) and `place`
-  (face-specific: aim inside the face, verify direction, interact, compare). Chests pending.
-- [~] **Phase 4 — Config + loopback API**
-  `config/jobs.json` schema + validation, `net/*` (`/state`, `/config`, job start/stop),
-  hot reload. Drive it with a hand-written `jobs.json`.
-  *Landed early:* axum server, `/state`, `/chat`, `/goto`, `/stop`, CORS for `file://`.
-  Remaining: `jobs.json` schema, validation, `/config`, `/jobs/*`.
-- [ ] **Phase 5 — Viewer job builder**
+  (face-specific: aim inside the face, verify direction, interact, compare). `approach` (walk to a
+  tile in reach with a clear ray). `chest::store`/`take` verified from menu deltas rather than
+  click counts, so a full chest reports what did not fit. `hotbar::ensure` moves an item from the
+  main inventory into the hand. Durability swap still open.
+- [x] **Phase 4 — Config + loopback API**
+  `config/jobs.json` schema + validation, `/config`, `/jobs/*`.
+  *Landed:* schema, validation, atomic save, `!jobs`, `!job <id>`, `!tree <x y z>`, and
+  `GET|POST /config`, `GET /jobs`, `POST /jobs/{id}/start|stop`. Hot reload is implicit: a job
+  reads the file when it starts, and `!job` re-reads every time.
+- [x] **Phase 5 — Viewer job builder**
   Panel, guided `Set` flow, DDA picking, coloured zones, save + inline validation.
-- [ ] **Phase 6 — Woodcutter executor**
-  Scan (`find_blocks` in `area`), classify (`Small` / `Large` / `Big2x2`), harvest bottom-up
-  with aim verification, replant on `spots` over `dirt`, deposit at `deposit_at`, restock
-  saplings/food/axe from necessities, report failures in chat.
-  *Test:* chop+replant same spot; `/setblock` 2×2 → `Big2x2`; junk-filled inventory deposits at
-  28; missing axe pauses with a message.
+  *Landed:* `viewer/jobs.js` + panel markup in `viewer/index.html`. Picking is a `THREE.Raycaster`
+  against the instanced block meshes; each mesh carries the cell of every instance, so a hit maps
+  back to a block coordinate. The editor is a guided `Set` flow (area corner → opposite corner,
+  spots stay armed, one chest each), the overlay colours match the panel, and **Save** posts to
+  `POST /config`, which validates before writing and returns the reason inline.
+  *Tested:* in the browser against a live snapshot and the running bot's API — pick, add spot,
+  overlay redraw, and a `/config` GET→POST→GET round-trip that preserves `sapling_spots`.
+- [~] **Phase 6 — Woodcutter executor**
+  Scan → classify → harvest → replant → deposit, restocking saplings and holding an axe.
+  *Landed:* the whole cycle in `jobs/woodcutter.rs`. Classification is trunk height and branch
+  count (`small` / `large`); 2×2 trunks are detected by having no log above the dirt and fall back
+  to nearest-log base detection. Harvest is bottom-up with leaves cleared lazily, and logs that
+  cannot be reached from any standable tile are counted as `unreachable` instead of retried.
+  *Test pending:* chop + replant one spot; `/setblock` a 2×2; fill 28 slots and watch the deposit.
 - [ ] **Phase 7 — Polish**
   Eat when food < threshold, deposit thresholds, error recovery, dashboard telemetry.
 - [ ] **Later — Movement skills**
@@ -347,12 +364,37 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   0.02 in from the face, with both perpendicular axes offset up to 0.25, keeps the entry point
   at least 0.2 from every edge.
 - **Trees wrap their own trunk.** Leaves hang down to the trunk's base on every side, and the
-  bottom log sits at ground level surrounded by terrain, so no log is reachable until the leaf
-  skirt is broken. The woodcutter's harvest order is: leaves around the trunk, then logs
-  top-down (each one exposes the top face of the one below).
+  bottom log sits at ground level surrounded by terrain, so a log can be unreachable until the
+  leaf skirt is broken. The woodcutter does not clear leaves ahead of time on a guess: it walks
+  the six faces, and when `MineError::Hidden` names a leaf it breaks that leaf and comes back.
+  Order is bottom-up, because every log above stays part of a full block column and is exactly as
+  reachable as the one just removed.
+- **Reach is 4 blocks, and a tree is 6 blocks tall.** A log more than ~4 above the bot's feet
+  cannot be hit from flat ground by any amount of aiming. The executor names those positions and
+  counts them (`unreachable` in the cycle summary) rather than looping; a step block one block up
+  beside a spot is what makes tall trees workable, and that is a farm-design decision, not
+  something the pathfinder can invent.
 - **The keeper is what keeps the server up.** Building requires killing the bot, which used to
   let the server hibernate mid-build. `server_joiner` rejoins and the host boots on demand, so
   the build gap costs nothing. Kill it only when its own exe is being replaced.
+
+- **Sight for reach gating is face-based, not centre-based.** A trunk is a stack of logs: a ray
+  at the bottom log's centre from above clips the log stacked on top of it and enters through the
+  top face last, so a log any player would happily mine reads as buried and `approach` refuses the
+  tile. `sense::sight_blocked` fires six face-centre rays and calls the block visible when any one
+  arrives. `approach` then treats sight as a preference, not a gate — reach is the requirement.
+- **Do not trust a rebuild you did not see restart.** A bot process holds the exe and keeps
+  running the old image; a `cargo build` can succeed and every subsequent test still hit the
+  previous binary. The surviving proof is the process start time or a string that only the new
+  build can print. `!sight` exists partly for that: its output cannot come from the old binary.
+- **`!sight <x y z>` is the answer to "it will not mine".** It prints the eye position, the
+  reach, and what each of the six face rays actually hit, then the standable tiles in reach with
+  their sight flag. Reasoning about which leaf covers a trunk from coordinates was wrong twice in
+  a row; the per-face hit is the fact.
+- **One pathfinder attempt needs a hard time-to-live.** azalea's executor can sit in a
+  replan/patch loop that never resolves and never looks stalled: each replan briefly clears
+  "executing" and the patching jiggles the bot enough to look like progress. `legs::step` races the
+  goto against a 20 s `ATTEMPT_TTL` on top of the stall watchdog.
 
 ## 11. Progress log
 
@@ -387,3 +429,19 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   leaves an offset at zero, and walks the six faces nearest-first instead of aiming at the
   centre only. A trunk's lower log is also occluded from above by the log stacked on it, which
   the face walk handles. Failures now name the occluding block.
+- **Sight fix (approach)** — `sense::sight_blocked` tested a centre ray plus a nine-point
+  cross-section, which still let the log stacked above a trunk clip every line and made a
+  perfectly minable base log read as buried. It now fires six face-centre rays and reports the
+  block visible when any one of them reaches it. `approach::candidates` looks three blocks out
+  instead of two, because a grown oak puts leaves in the head cell of every tile beside the
+  trunk and the only standable ground is the canopy edge.
+- **Leg attempt TTL** — `legs::step` raced only the stall watchdog, and azalea's replan/patch
+  loop defeats it: each replan clears "executing" and each patch jiggles the bot past the
+  progress threshold. A 20 s `ATTEMPT_TTL` now races the goto as well, so one waypoint cannot
+  eat the whole job.
+- **`!sight <x y z>`** — prints eye position, reach, `can_hit`, the six face rays with the block
+  each hit, then the standable tiles in reach with their sight flag. Added after two rounds of
+  geometry reasoning about a leaf that was not where the reasoning said it was.
+- **Stale-binary trap** — a rebuild that succeeds while an old bot still runs means every test
+  afterwards exercises the previous image. Two live runs were read as "the fix did not work"
+  when the process predated the fix. Verify the process, not the build exit code.

@@ -45,6 +45,18 @@ and, for players, the tab-list name. Other players render as a Steve rig with a
 name tag; mobs render as a box sized to the mob and coloured per kind; dropped
 items and experience orbs render small and gold.
 
+## Jobs
+
+The **Jobs** button opens the farm builder. It lists the jobs saved in `config\jobs.json` on the bot machine and can start or stop one.
+
+- **+ Job** creates a woodcutter job. Each `Set` button arms the world for clicking: click a block in the 3D view to fill that field.
+- Colours in the world match the panel: green box = sapling area, yellow = a sapling spot (a dirt block), cyan = the necessities chest, red = the dropoff chest.
+- Spots stay armed after a click so several dirt blocks can be added in a row. Esc or **Stop picking** ends it.
+- **Save** validates and writes the job through the bot's control API (`POST /config` on `127.0.0.1:8788`). The API rejects a job whose spots fall outside its area, so the error appears in the panel before anything is farmed.
+- A job runs with **Start** (or `!job <id>` in chat) and stops with **Stop** (or `!job stop`).
+
+Picking needs the bot process running, because the page reads the job list and writes the job file through its control API. Viewing the world only needs `world_state.js`.
+
 ## Controls
 
 - **Left-drag** — look around
@@ -72,7 +84,7 @@ The Steve figure with the nametag, hearts and hunger bar is the bot; wire boxes 
 - encodes each block as a two-character palette index per layer
 - atomically rewrites `viewer/world_state.js` as `window.WORLD_STATE = {...};`
 
-The viewer only reads that file; it never talks to the network or the bot process directly.
+The viewer reads that file for the world. The job panel is the one exception to the read-only flow: it talks to the bot's loopback control API to list, start, stop and save jobs.
 
 ## Limits
 

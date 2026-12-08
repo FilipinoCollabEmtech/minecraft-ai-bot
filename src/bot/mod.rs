@@ -5,5 +5,5 @@ mod chat;
 mod state;
 mod walk;
 
-pub use chat::{dispatch, handle};
+pub use chat::{dispatch, handle, say, Source};
 pub use state::State;

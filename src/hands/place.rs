@@ -13,7 +13,7 @@ use azalea::{
     registry::item::ItemStack,
 };
 
-use super::{block_id, crosshair, is_air, mine::REACH, reach_to};
+use super::{bare, block_id, crosshair, is_air, mine::REACH, reach_to};
 
 const AIM_TICKS: usize = 3;
 /// How far in front of the face centre to aim, in blocks. Enough that the ray
@@ -65,7 +65,7 @@ pub async fn on_face(
     if is_air(&after) {
         return Err(format!("placing {item} against {support} left {target} empty"));
     }
-    if after != item {
+    if bare(&after) != bare(item) {
         return Err(format!("{target} holds {after}, expected {item}"));
     }
 
@@ -80,24 +80,34 @@ pub async fn on_face(
 /// Items in the main inventory are not swapped in yet; the caller gets a clear
 /// error instead of a silent failure.
 pub fn select_hotbar(bot: &Client, item: &str) -> Result<u8, String> {
-    let inventory = bot
-        .component::<azalea::entity::inventory::Inventory>()
-        .map_err(|error| format!("no inventory: {error}"))?;
-    let menu = &inventory.inventory_menu;
-    let slots = menu.slots();
-    let range = menu.hotbar_slots_range();
-    let first = *range.start();
+    // `component()` returns a guard on the ECS read lock. `set_selected_hotbar_slot`
+    // takes the write lock, so the guard must be dropped before that call — a
+    // read guard held across it deadlocks the client (and every API request).
+    let hotbar = {
+        let inventory = bot
+            .component::<azalea::entity::inventory::Inventory>()
+            .map_err(|error| format!("no inventory: {error}"))?;
+        let menu = &inventory.inventory_menu;
+        let slots = menu.slots();
+        let range = menu.hotbar_slots_range();
 
-    for (offset, stack) in slots[range].iter().enumerate() {
-        if let ItemStack::Present(data) = stack
-            && data.count > 0
-            && data.kind.to_str() == item
-        {
-            let hotbar = (first + offset) as u8;
-            bot.set_selected_hotbar_slot(hotbar);
-            return Ok(hotbar);
+        slots[range]
+            .iter()
+            .enumerate()
+            .find(|(_, stack)| {
+                matches!(stack, ItemStack::Present(data) if data.count > 0 && bare(data.kind.to_str()) == bare(item))
+            })
+            .map(|(offset, _)| offset as u8)
+    };
+
+    match hotbar {
+        // The range is window slot indexes (36..=44 in the player menu);
+        // the game wants the hotbar index 0..=8, which is the offset within
+        // it. Passing the window index panics inside azalea.
+        Some(slot) => {
+            bot.set_selected_hotbar_slot(slot);
+            Ok(slot)
         }
+        None => Err(format!("no {item} in the hotbar")),
     }
-
-    Err(format!("no {item} in the hotbar"))
 }
