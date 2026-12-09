@@ -51,6 +51,15 @@
   let walkEnergy = 0;
   let yaw = 0.7;
   let pitch = -0.35;
+  /// Minecraft yaw in degrees (0 = south/+Z, 90 = west/-X) to the Y rotation a
+  /// three.js object needs when its own forward is -Z (the camera and the Steve
+  /// rig both are). three's forward is `(-sin θ, -cos θ)`; Minecraft's is
+  /// `(-sin y, +cos y)`, so `θ = π - y`. Using `θ = y` matches only east and
+  /// west and points north/south backwards, which reads as "the look is
+  /// mirrored on one axis".
+  function mcYaw(yawDeg) {
+    return Math.PI - THREE.MathUtils.degToRad(yawDeg || 0);
+  }
   let flySpeed = 24;
   const keys = new Set();
   const clock = new THREE.Clock();
@@ -1486,7 +1495,7 @@
       if (kind !== "minecraft:player" && insideSolid(chunks, entity, opaque)) continue;
       const marker = kind === "minecraft:player" ? playerMarker(entity.name) : mobMarker(kind);
       marker.position.set(entity.x, entity.y, entity.z);
-      if (kind === "minecraft:player") marker.rotation.y = THREE.MathUtils.degToRad(entity.yaw || 0);
+      if (kind === "minecraft:player") marker.rotation.y = mcYaw(entity.yaw);
       // Picking walks up from the hit mesh to this group.
       marker.userData.entity = entity;
       marker.userData.isBot = kind === "minecraft:player" && !!bot && !!entity.name && entity.name === bot.name;
@@ -1518,7 +1527,7 @@
       };
       botGroup.userData.isBot = true;
       if (steveParts) {
-        steveParts.character.rotation.y = THREE.MathUtils.degToRad(bot.yaw || 0);
+        steveParts.character.rotation.y = mcYaw(bot.yaw);
         steveParts.headPivot.rotation.x = THREE.MathUtils.degToRad(-(bot.pitch || 0));
       }
       updateStatusSprite(bot.name || "JaxBot", bot.health ?? 20, bot.food ?? 20);
@@ -1530,7 +1539,7 @@
       }
       if (firstPerson) {
         camera.position.set(bot.x, bot.y + 1.62, bot.z);
-        yaw = THREE.MathUtils.degToRad(bot.yaw || 0);
+        yaw = mcYaw(bot.yaw);
         pitch = THREE.MathUtils.degToRad(-(bot.pitch || 0));
       }
     } else {
