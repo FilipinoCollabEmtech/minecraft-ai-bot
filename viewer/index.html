@@ -58,6 +58,36 @@
   #job-status { margin: 8px 0 0; padding: 6px 8px; border-radius: 8px; background: rgba(8, 12, 22, .7); color: #9fb6e0; font: 11px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; max-height: 92px; overflow-y: auto; }
   #job-status.error { color: #ff9a9a; border: 1px solid rgba(255, 123, 123, .35); }
   #job-status.ok { color: #7ee2a8; border: 1px solid rgba(61, 220, 132, .3); }
+
+  /* Inspect dock: a template. viewer.js only reads the ids below. */
+  #inspect-dock { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 8; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+  #inspect-dock > * { pointer-events: auto; }
+  #btn-inspect { display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; padding: 8px 14px; background: rgba(12, 18, 34, .72); border: 1px solid rgba(120, 150, 220, .35); color: #c9d6ee; font: 12px/1 ui-monospace, Consolas, monospace; letter-spacing: .04em; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+  #btn-inspect .key { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 5px; border: 1px solid rgba(120, 150, 220, .4); background: rgba(30, 42, 68, .8); color: #9fb6e0; font-size: 10px; }
+  #btn-inspect.on { border-color: rgba(99, 230, 255, .75); color: #63e6ff; box-shadow: 0 0 0 1px rgba(99, 230, 255, .25), 0 8px 24px rgba(0, 0, 0, .4); }
+  #btn-inspect.on .key { border-color: rgba(99, 230, 255, .6); color: #63e6ff; }
+  #inspect { width: min(320px, calc(100vw - 24px)); border-radius: 12px; background: rgba(10, 15, 26, .9); border: 1px solid rgba(120, 150, 220, .3); backdrop-filter: blur(10px); overflow: hidden; box-shadow: 0 18px 40px rgba(0, 0, 0, .45); }
+  #inspect[hidden] { display: none; }
+  #inspect header { display: flex; align-items: center; gap: 8px; padding: 9px 10px 9px 12px; border-bottom: 1px solid rgba(120, 150, 220, .16); }
+  #insp-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.2 ui-monospace, Consolas, monospace; letter-spacing: .05em; color: #e6ebf5; }
+  #insp-close { padding: 2px 7px; border-radius: 7px; line-height: 1.2; }
+  #insp-body { padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 3px; }
+  #insp-body .row { display: flex; justify-content: space-between; gap: 10px; font: 11px/1.5 ui-monospace, Consolas, monospace; }
+  #insp-body .row span { color: #7084a8; }
+  #insp-body .row b { font-weight: 500; color: #c9d6ee; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #insp-actions { display: flex; gap: 6px; padding: 0 12px 10px; flex-wrap: wrap; }
+  #insp-actions button { padding: 5px 9px; border-radius: 7px; font-size: 11px; }
+  #insp-inventory { border-top: 1px solid rgba(120, 150, 220, .16); padding: 8px 10px 10px; }
+  #insp-inventory[hidden] { display: none; }
+  .inv-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font: 10px/1.4 ui-monospace, Consolas, monospace; color: #7084a8; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 6px; }
+  .inv-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px; }
+  .inv-slot { position: relative; aspect-ratio: 1; border-radius: 4px; background: rgba(30, 42, 68, .6); border: 1px solid rgba(120, 150, 220, .14); display: flex; align-items: center; justify-content: center; overflow: hidden; font: 8px/1.1 ui-monospace, Consolas, monospace; color: #c9d6ee; text-align: center; padding: 1px; }
+  .inv-slot.empty { opacity: .35; }
+  .inv-slot.hotbar { border-color: rgba(120, 150, 220, .4); background: rgba(44, 62, 96, .6); }
+  .inv-slot.selected { border-color: #63e6ff; box-shadow: inset 0 0 0 1px rgba(99, 230, 255, .5); }
+  .inv-slot .n { position: absolute; right: 2px; bottom: 1px; font-size: 8px; color: #9fb6e0; }
+  #inspect-miss { padding: 5px 10px; border-radius: 999px; background: rgba(10, 15, 26, .8); border: 1px solid rgba(255, 123, 123, .4); color: #ff9a9a; font: 11px ui-monospace, Consolas, monospace; }
+  #inspect-miss[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -96,6 +126,20 @@
   <div id="job-status"></div>
 </aside>
 <div id="job-hint" hidden>click a block</div>
+
+<div id="inspect-dock">
+  <div id="inspect-miss" hidden>nothing under the cursor</div>
+  <aside id="inspect" hidden>
+    <header>
+      <span id="insp-title">inspect</span>
+      <button id="insp-close" type="button" title="Close (Esc)">×</button>
+    </header>
+    <div id="insp-body"></div>
+    <div id="insp-actions"></div>
+    <div id="insp-inventory" hidden></div>
+  </aside>
+  <button id="btn-inspect" type="button" aria-pressed="false" title="Click things to inspect (1)">⌖ Inspect <kbd class="key">1</kbd></button>
+</div>
 
 <script src="world_state.js"></script>
 <script src="assets/blockStates.js"></script>

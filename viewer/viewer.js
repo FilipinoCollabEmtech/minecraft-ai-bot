@@ -11,6 +11,12 @@
   let digTarget = null;
   let digPoll = 0;
   let digPicking = false;
+  /// Bottom-centre inspect picker: on while `1` is toggled, card data in
+  /// `inspectTarget`.
+  let inspectMode = false;
+  let inspectTarget = null;
+  let inspectMissTimer = 0;
+  let selectGroup = null;
   let steveParts = null;
   let statusCanvas = null;
   let statusCtx = null;
@@ -20,12 +26,20 @@
   const hudIcons = {};
 
   let lastUpdated = -1;
+  // The last snapshot, kept for the inspect picker: block names come from the
+  // palette, not from the geometry.
+  let lastChunks = null;
+  let lastPalette = null;
+  let lastEntities = [];
+  let lastBot = null;
   let snapshotRetry = 0;
   let framed = false;
   let cutaway = true;
   let texturesEnabled = true;
   let firstPerson = false;
   let atlasTexture = null;
+  /// Maps a texture rect from the source atlas into the padded atlas.
+  let atlasUV = null;
   let opaqueAtlasMaterial = null;
   let translucentAtlasMaterial = null;
   const materialCache = new Map();
@@ -318,6 +332,94 @@
     return null;
   }
 
+  // --- atlas gutter ---------------------------------------------------------
+  //
+  // The atlas packs 16px tiles edge to edge, with no gutter, and more than half
+  // its pixels are transparent. Mipmapping blends a tile's transparent
+  // neighbour into its edge texels; the opaque material discards those with
+  // `alphaTest`, so the terrain shows random holes a few blocks away. Rebuild
+  // the atlas once with each tile padded by edge-clamped pixels, then remap
+  // every texture rect into its padded cell. The drawing stays a single atlas
+  // and a single material, so the scene cost is unchanged.
+  const ATLAS_TILE = 16;
+  const ATLAS_PAD = 4;
+
+  function buildPaddedAtlas(image, width, height) {
+    const cols = Math.floor(width / ATLAS_TILE);
+    const rows = Math.floor(height / ATLAS_TILE);
+    if (cols < 1 || rows < 1) return null;
+
+    const cell = ATLAS_TILE + ATLAS_PAD * 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = cols * cell;
+    canvas.height = rows * cell;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.imageSmoothingEnabled = false;
+
+    const last = ATLAS_TILE - 1;
+    for (let ty = 0; ty < rows; ty++) {
+      for (let tx = 0; tx < cols; tx++) {
+        const sx = tx * ATLAS_TILE;
+        const sy = ty * ATLAS_TILE;
+        const dx = tx * cell + ATLAS_PAD;
+        const dy = ty * cell + ATLAS_PAD;
+        // Centre, then clamp the edge rows/columns into the gutter so a mip
+        // sample just outside the tile still sees the tile's own colour.
+        ctx.drawImage(image, sx, sy, ATLAS_TILE, ATLAS_TILE, dx, dy, ATLAS_TILE, ATLAS_TILE);
+        ctx.drawImage(image, sx, sy, ATLAS_TILE, 1, dx, dy - ATLAS_PAD, ATLAS_TILE, ATLAS_PAD);
+        ctx.drawImage(image, sx, sy + last, ATLAS_TILE, 1, dx, dy + ATLAS_TILE, ATLAS_TILE, ATLAS_PAD);
+        ctx.drawImage(image, sx, sy, 1, ATLAS_TILE, dx - ATLAS_PAD, dy, ATLAS_PAD, ATLAS_TILE);
+        ctx.drawImage(image, sx + last, sy, 1, ATLAS_TILE, dx + ATLAS_TILE, dy, ATLAS_PAD, ATLAS_TILE);
+        ctx.drawImage(image, sx, sy, 1, 1, dx - ATLAS_PAD, dy - ATLAS_PAD, ATLAS_PAD, ATLAS_PAD);
+        ctx.drawImage(image, sx + last, sy, 1, 1, dx + ATLAS_TILE, dy - ATLAS_PAD, ATLAS_PAD, ATLAS_PAD);
+        ctx.drawImage(image, sx, sy + last, 1, 1, dx - ATLAS_PAD, dy + ATLAS_TILE, ATLAS_PAD, ATLAS_PAD);
+        ctx.drawImage(image, sx + last, sy + last, 1, 1, dx + ATLAS_TILE, dy + ATLAS_TILE, ATLAS_PAD, ATLAS_PAD);
+      }
+    }
+    return {
+      canvas,
+      cols,
+      rows,
+      cell,
+      width: canvas.width,
+      height: canvas.height,
+      sourceWidth: width,
+      sourceHeight: height,
+    };
+  }
+
+  function atlasMapper(atlas) {
+    const invW = 1 / atlas.width;
+    const invH = 1 / atlas.height;
+    return (tex) => {
+      const ua = tex.u * atlas.sourceWidth;
+      const ub = (tex.u + tex.su) * atlas.sourceWidth;
+      const va = tex.v * atlas.sourceHeight;
+      const vb = (tex.v + tex.sv) * atlas.sourceHeight;
+      const u0 = Math.min(ua, ub);
+      const u1 = Math.max(ua, ub);
+      const v0 = Math.min(va, vb);
+      const v1 = Math.max(va, vb);
+      // Every block texture rect sits inside one 16px tile.
+      const tx = Math.min(atlas.cols - 1, Math.max(0, Math.floor(Math.min(u0, atlas.sourceWidth - 1e-6) / ATLAS_TILE)));
+      const ty = Math.min(atlas.rows - 1, Math.max(0, Math.floor(Math.min(v0, atlas.sourceHeight - 1e-6) / ATLAS_TILE)));
+      const baseX = tx * atlas.cell + ATLAS_PAD - tx * ATLAS_TILE;
+      const baseY = ty * atlas.cell + ATLAS_PAD - ty * ATLAS_TILE;
+      const nu0 = (baseX + u0) * invW;
+      const nu1 = (baseX + u1) * invW;
+      const nv0 = (baseY + v0) * invH;
+      const nv1 = (baseY + v1) * invH;
+      // Negative su/sv means the face is mirrored; keep the direction.
+      return {
+        u: tex.su < 0 ? nu1 : nu0,
+        v: tex.sv < 0 ? nv1 : nv0,
+        su: tex.su < 0 ? nu0 - nu1 : nu1 - nu0,
+        sv: tex.sv < 0 ? nv0 - nv1 : nv1 - nv0,
+      };
+    };
+  }
+
   function pushFace(buffers, faceName, bounds, tex, tintHex, faceRotDeg, elementRot, variantRot, faceMask) {
     const [x0, y0, z0, x1, y1, z1] = bounds;
     let corners;
@@ -511,16 +613,17 @@
           const tex = face?.texture;
           if (!tex || !Number.isFinite(tex.u) || !Number.isFinite(tex.su)) continue;
           const tint = tintFor(name, face.tintindex);
-          pushFace(buffers, faceName, [x0, y0, z0, x1, y1, z1], tex, tint, face.rotation || 0, el.rotation || null, variantRot, mask);
+          pushFace(buffers, faceName, [x0, y0, z0, x1, y1, z1], atlasUV ? atlasUV(tex) : tex, tint, face.rotation || 0, el.rotation || null, variantRot, mask);
         }
       }
     } else {
-      const tex =
+      const raw =
         model.textures?.all ||
         model.textures?.side ||
         model.textures?.top ||
         model.textures?.particle;
-      if (tex && Number.isFinite(tex.u)) {
+      if (raw && Number.isFinite(raw.u)) {
+        const tex = atlasUV ? atlasUV(raw) : raw;
         const isFluid = blockKey === "water" || blockKey === "lava" || blockKey === "bubble_column";
         const isChest = blockKey.includes("chest");
         const bounds = isFluid
@@ -953,19 +1056,41 @@
     statusTexture.needsUpdate = true;
   }
 
+  function configureAtlas(tex) {
+    tex.flipY = false;
+    tex.magFilter = THREE.NearestFilter;
+    // Mipmaps on: with a nearest minification filter the terrain turned into
+    // white-noise aliasing a few blocks away, which reads as "no texture".
+    // Nearest across mip levels keeps the texels crisp.
+    tex.minFilter = THREE.NearestMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.anisotropy = renderer?.capabilities.getMaxAnisotropy?.() ?? 1;
+    if ("colorSpace" in tex) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+  }
+
   function init() {
     atlasTexture = new THREE.TextureLoader().load("assets/textures.png", () => {
-      atlasTexture.flipY = false;
-      atlasTexture.magFilter = THREE.NearestFilter;
-      // Mipmaps on: with a nearest minification filter the terrain turned into
-      // white-noise aliasing a few blocks away, which reads as "no texture".
-      // Linear across mip levels trades a little bleed at the atlas tile edges
-      // for stable colour at distance.
-      atlasTexture.minFilter = THREE.NearestMipmapLinearFilter;
-      atlasTexture.generateMipmaps = true;
-      atlasTexture.anisotropy = renderer?.capabilities.getMaxAnisotropy?.() ?? 1;
-      if ("colorSpace" in atlasTexture) atlasTexture.colorSpace = THREE.SRGBColorSpace;
-      atlasTexture.needsUpdate = true;
+      // Padding a canvas needs same-origin pixels; a file:// image taints the
+      // canvas and WebGL would refuse to upload it. Offline then falls back to
+      // the unpadded atlas with mipmaps off: no holes, slightly more aliasing.
+      let atlas = null;
+      const image = atlasTexture.image;
+      if (image && image.width && location.protocol !== "file:") {
+        atlas = buildPaddedAtlas(image, image.width, image.height);
+      }
+      if (atlas) {
+        const source = atlasTexture;
+        atlasTexture = new THREE.CanvasTexture(atlas.canvas);
+        configureAtlas(atlasTexture);
+        atlasUV = atlasMapper(atlas);
+        source.dispose();
+      } else {
+        atlasUV = null;
+        configureAtlas(atlasTexture);
+        atlasTexture.generateMipmaps = false;
+        atlasTexture.minFilter = THREE.NearestFilter;
+      }
 
       opaqueAtlasMaterial = new THREE.MeshLambertMaterial({
         map: atlasTexture,
@@ -989,11 +1114,7 @@
       lastUpdated = -1;
       loadSnapshot();
     });
-    atlasTexture.flipY = false;
-    atlasTexture.magFilter = THREE.NearestFilter;
-    atlasTexture.minFilter = THREE.NearestMipmapLinearFilter;
-    atlasTexture.generateMipmaps = true;
-    if ("colorSpace" in atlasTexture) atlasTexture.colorSpace = THREE.SRGBColorSpace;
+    configureAtlas(atlasTexture);
 
     scene = new THREE.Scene();
     scene.background = makeSkyTexture();
@@ -1027,8 +1148,26 @@
     // The dig marker gets its own group: `setOverlay` is the job panel's and
     // clears everything in `overlayGroup` on every edit.
     digGroup = new THREE.Group();
+    // One reusable highlight box for the inspect picker.
+    selectGroup = new THREE.Group();
+    {
+      const geometry = new THREE.BoxGeometry(1, 1, 1);
+      const fill = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+        color: 0x63e6ff,
+        transparent: true,
+        opacity: 0.1,
+        depthWrite: false,
+      }));
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geometry),
+        new THREE.LineBasicMaterial({ color: 0x63e6ff, transparent: true, opacity: 0.9, depthTest: false })
+      );
+      selectGroup.add(fill, edges);
+      selectGroup.visible = false;
+      selectGroup.renderOrder = 3;
+    }
     botGroup = makeBotMarker();
-    scene.add(worldGroup, lineGroup, entityGroup, overlayGroup, digGroup, botGroup);
+    scene.add(worldGroup, lineGroup, entityGroup, overlayGroup, digGroup, selectGroup, botGroup);
 
     bindControls();
     // Debug handle: jump the free camera to a coordinate from the console.
@@ -1047,6 +1186,9 @@
       setOverlay,
       /// Route the next click on the world to `fn(cell)`. Pass null to stop.
       onPick(fn) {
+        // The job builder and the inspect picker both own the click; the panel
+        // wins because it just armed a field.
+        if (fn) setInspectMode(false);
         pickHandler = fn;
       },
     };
@@ -1074,6 +1216,8 @@
       if (botGroup.visible || firstPerson) focusBot();
     });
     document.getElementById("btn-dig")?.addEventListener("click", startDigPick);
+    document.getElementById("btn-inspect")?.addEventListener("click", () => setInspectMode(!inspectMode));
+    document.getElementById("insp-close")?.addEventListener("click", closeInspect);
 
     loadSnapshot();
     setInterval(loadSnapshot, 1500);
@@ -1098,9 +1242,13 @@
       // A click is a press that did not pan the camera: that is the one the job
       // builder wants, and the only case where the block under the cursor is
       // still the block the user aimed at.
-      if (wasDragging && travel < 5 && pickHandler) {
-        const cell = cellAt(e.clientX, e.clientY);
-        if (cell) pickHandler(cell);
+      if (wasDragging && travel < 5) {
+        if (inspectMode) {
+          inspectAt(e.clientX, e.clientY);
+        } else if (pickHandler) {
+          const cell = cellAt(e.clientX, e.clientY);
+          if (cell) pickHandler(cell);
+        }
       }
     });
     window.addEventListener("mousemove", e => {
@@ -1118,7 +1266,17 @@
 
     window.addEventListener("keydown", e => {
       keys.add(e.code);
-      if (e.key === "Escape" && digPicking) stopDigPick();
+      // A digit typed into the job form is text, not a shortcut.
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || "");
+      if (!typing && (e.code === "Digit1" || e.key === "1")) {
+        e.preventDefault();
+        setInspectMode(!inspectMode);
+      }
+      if (e.key === "Escape") {
+        if (digPicking) stopDigPick();
+        else if (inspectMode) setInspectMode(false);
+        else closeInspect();
+      }
       if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
     });
     window.addEventListener("keyup", e => keys.delete(e.code));
@@ -1225,6 +1383,10 @@
     }
 
     const chunks = indexChunks(data, cutoff);
+    lastChunks = chunks;
+    lastPalette = palette;
+    lastBot = bot;
+    lastEntities = data.entities || [];
     // Keyed by `palette index << 6 | face mask`, so every block sharing a name
     // and a visible-face set batches into one instanced mesh.
     const instances = new Map();
@@ -1307,6 +1469,9 @@
       const marker = kind === "minecraft:player" ? playerMarker(entity.name) : mobMarker(kind);
       marker.position.set(entity.x, entity.y, entity.z);
       if (kind === "minecraft:player") marker.rotation.y = THREE.MathUtils.degToRad(entity.yaw || 0);
+      // Picking walks up from the hit mesh to this group.
+      marker.userData.entity = entity;
+      marker.userData.isBot = kind === "minecraft:player" && !!bot && !!entity.name && entity.name === bot.name;
       entityGroup.add(marker);
     }
 
@@ -1318,6 +1483,21 @@
 
       botGroup.visible = !firstPerson;
       botGroup.position.set(bot.x, bot.y, bot.z);
+      // The bot has no entry in `entities` (it is the camera's subject), so it
+      // gets its own pickable record.
+      botGroup.userData.entity = {
+        kind: "minecraft:player",
+        name: bot.name || "bot",
+        x: bot.x,
+        y: bot.y,
+        z: bot.z,
+        yaw: bot.yaw || 0,
+        health: bot.health,
+        food: bot.food,
+        gamemode: bot.gamemode,
+        distance: 0,
+      };
+      botGroup.userData.isBot = true;
       if (steveParts) {
         steveParts.character.rotation.y = THREE.MathUtils.degToRad(bot.yaw || 0);
         steveParts.headPivot.rotation.x = THREE.MathUtils.degToRad(-(bot.pitch || 0));
@@ -1336,7 +1516,12 @@
       }
     } else {
       botGroup.visible = false;
+      botGroup.userData.entity = null;
     }
+
+    // Keep an open entity card on the entity it names, and its highlight box
+    // on the new position.
+    refreshInspect();
   }
 
   /// Block under a screen point, or null when the ray misses the exported world.
@@ -1537,11 +1722,336 @@
   pollTelemetry();
   setInterval(pollTelemetry, 1000);
 
+  // --- inspect picker ------------------------------------------------------
+  //
+  // A bottom-centre toggle bound to `1`. One click raycasts entities (players,
+  // mobs, dropped items) and the block instance grid, then shows a small card.
+  // Nothing here polls: block and entity data come from the snapshot already in
+  // memory, and only the inventory button touches the control API.
+
+  const shortName = (id) => String(id || "unknown").replace(/^minecraft:/, "").replace(/_/g, " ");
+
+  function setInspectMode(on) {
+    inspectMode = !!on;
+    const button = document.getElementById("btn-inspect");
+    if (button) {
+      button.classList.toggle("on", inspectMode);
+      button.setAttribute("aria-pressed", inspectMode ? "true" : "false");
+    }
+    if (renderer) renderer.domElement.style.cursor = inspectMode ? "crosshair" : "";
+    if (!inspectMode) closeInspect();
+  }
+
+  function closeInspect() {
+    inspectTarget = null;
+    const card = document.getElementById("inspect");
+    if (card) card.hidden = true;
+    if (selectGroup) selectGroup.visible = false;
+  }
+
+  function flashInspectMiss() {
+    const el = document.getElementById("inspect-miss");
+    if (!el) return;
+    el.hidden = false;
+    clearTimeout(inspectMissTimer);
+    inspectMissTimer = setTimeout(() => { el.hidden = true; }, 1200);
+  }
+
+  function formatPos(entity) {
+    const axis = (v) => (Number.isFinite(v) ? v.toFixed(1) : "?");
+    return `${axis(entity.x)} ${axis(entity.y)} ${axis(entity.z)}`;
+  }
+
+  function entityDistance(entity) {
+    if (Number.isFinite(entity.distance)) return entity.distance;
+    if (!lastBot) return null;
+    return Math.hypot(entity.x - lastBot.x, entity.y - lastBot.y, entity.z - lastBot.z);
+  }
+
+  function nearestEntity(prev) {
+    let best = null;
+    let bestDistance = 8;
+    for (const entity of lastEntities) {
+      if ((entity.kind || "") !== (prev.kind || "")) continue;
+      if ((entity.name || null) !== (prev.name || null)) continue;
+      const d = Math.hypot(entity.x - prev.x, entity.y - prev.y, entity.z - prev.z);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = entity;
+      }
+    }
+    return best;
+  }
+
+  /// Nearest thing under the cursor: an entity if it is in front of the block,
+  /// otherwise the block instance the ray hit.
+  function pickScene(clientX, clientY) {
+    if (!renderer || !camera) return null;
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(ndc, camera);
+
+    let entityHit = null;
+    const targets = [];
+    if (botGroup && botGroup.visible) targets.push(botGroup);
+    if (entityGroup) targets.push(...entityGroup.children);
+    if (targets.length) {
+      for (const hit of raycaster.intersectObjects(targets, true)) {
+        let node = hit.object;
+        while (node && !node.userData?.entity) node = node.parent;
+        if (node?.userData?.entity) {
+          entityHit = { hit, node };
+          break;
+        }
+      }
+    }
+
+    const blockHit = worldGroup
+      ? raycaster.intersectObjects(worldGroup.children, false)[0] || null
+      : null;
+
+    if (entityHit && (!blockHit || entityHit.hit.distance <= blockHit.distance + 0.25)) {
+      return {
+        type: "entity",
+        entity: entityHit.node.userData.entity,
+        isBot: !!entityHit.node.userData.isBot,
+        distance: entityHit.hit.distance,
+      };
+    }
+    if (!blockHit) return null;
+
+    const cells = blockHit.object.userData.cells;
+    if (!cells || blockHit.instanceId === undefined) return null;
+    const at = blockHit.instanceId * 3;
+    const x = cells[at];
+    const y = cells[at + 1];
+    const z = cells[at + 2];
+    const id = lastChunks ? idAt(lastChunks, x, y, z) : 0;
+    return {
+      type: "block",
+      cell: [x, y, z],
+      name: (lastPalette && lastPalette[id]) || "unknown",
+      distance: blockHit.distance,
+    };
+  }
+
+  function inspectAt(clientX, clientY) {
+    const pick = pickScene(clientX, clientY);
+    if (!pick) {
+      flashInspectMiss();
+      return;
+    }
+    showInspect(pick);
+  }
+
+  function row(field, label, value) {
+    const line = document.createElement("div");
+    line.className = "row";
+    if (field) line.dataset.field = field;
+    const key = document.createElement("span");
+    key.textContent = label;
+    const val = document.createElement("b");
+    val.textContent = value;
+    line.append(key, val);
+    return line;
+  }
+
+  function setRow(field, text) {
+    const value = document.querySelector(`#insp-body [data-field="${field}"] b`);
+    if (value) value.textContent = text;
+  }
+
+  function actionButton(label, className, handler) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    if (className) button.className = className;
+    button.addEventListener("click", handler);
+    return button;
+  }
+
+  function placeSelectBox(pick) {
+    if (!selectGroup) return;
+    if (!pick) {
+      selectGroup.visible = false;
+      return;
+    }
+    if (pick.type === "block") {
+      const [x, y, z] = pick.cell;
+      selectGroup.position.set(x + 0.5, y + 0.5, z + 0.5);
+      selectGroup.scale.set(1.02, 1.02, 1.02);
+    } else {
+      const entity = pick.entity;
+      const kind = entity.kind || "";
+      const height = kind.includes("player") ? 1.8 : kind.includes("item") ? 0.35 : 1.4;
+      selectGroup.position.set(entity.x, entity.y + height / 2, entity.z);
+      selectGroup.scale.set(0.9, height, 0.9);
+    }
+    selectGroup.visible = true;
+  }
+
+  function showInspect(pick) {
+    inspectTarget = pick;
+    const card = document.getElementById("inspect");
+    const title = document.getElementById("insp-title");
+    const body = document.getElementById("insp-body");
+    const actions = document.getElementById("insp-actions");
+    const inventory = document.getElementById("insp-inventory");
+    if (!card || !title || !body || !actions || !inventory) return;
+
+    body.replaceChildren();
+    actions.replaceChildren();
+    inventory.replaceChildren();
+    inventory.hidden = true;
+
+    if (pick.type === "block") {
+      const [x, y, z] = pick.cell;
+      title.textContent = shortName(pick.name);
+      body.append(
+        row("id", "id", pick.name),
+        row("pos", "position", `${x} ${y} ${z}`),
+        row("chunk", "chunk", `${x >> 4}, ${z >> 4}`),
+        row("distance", "distance", `${pick.distance.toFixed(1)} m`)
+      );
+      actions.append(actionButton("Copy coords", "", () => {
+        const text = `${x} ${y} ${z}`;
+        if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(() => {});
+      }));
+    } else {
+      const entity = pick.entity;
+      const live = pick.isBot && lastBot ? lastBot : null;
+      title.textContent = entity.name || shortName(entity.kind);
+      body.append(
+        row("kind", "kind", entity.kind || "unknown"),
+        row("pos", "position", formatPos(live || entity)),
+        row("distance", "distance", pick.isBot ? "0.0 m" : `${(entityDistance(entity) ?? pick.distance).toFixed(1)} m`),
+        row("health", "health", Number.isFinite(live?.health ?? entity.health) ? `${Math.round(live?.health ?? entity.health)} / 20` : "–")
+      );
+      if ((live?.food ?? entity.food) !== undefined) {
+        body.append(row("food", "food", String(live?.food ?? entity.food)));
+      }
+      if ((live?.gamemode ?? entity.gamemode) !== undefined) {
+        body.append(row("mode", "mode", String(live?.gamemode ?? entity.gamemode)));
+      }
+      if (Number.isFinite(entity.yaw)) {
+        body.append(row("yaw", "yaw", `${Math.round(entity.yaw)}°`));
+      }
+
+      actions.append(actionButton("Focus", "", () => {
+        camera.position.set(entity.x + 6, entity.y + 4, entity.z + 6);
+        aimAt(new THREE.Vector3(entity.x, entity.y + 1.2, entity.z));
+      }));
+      if (pick.isBot) {
+        actions.append(actionButton("Inventory", "primary", () => {
+          if (inventory.hidden) {
+            inventory.hidden = false;
+            loadInventory(inventory);
+          } else {
+            inventory.hidden = true;
+          }
+        }));
+      }
+    }
+
+    placeSelectBox(pick);
+    card.hidden = false;
+  }
+
+  function refreshInspect() {
+    const card = document.getElementById("inspect");
+    if (!inspectTarget || !card || card.hidden) return;
+    if (inspectTarget.type !== "entity") return;
+
+    let entity = inspectTarget.entity;
+    if (inspectTarget.isBot && lastBot) {
+      entity = { ...entity, x: lastBot.x, y: lastBot.y, z: lastBot.z, yaw: lastBot.yaw, health: lastBot.health, food: lastBot.food, gamemode: lastBot.gamemode };
+      inspectTarget.entity = entity;
+    } else {
+      const fresh = nearestEntity(entity);
+      if (fresh) {
+        entity = fresh;
+        inspectTarget.entity = fresh;
+      }
+    }
+
+    setRow("pos", formatPos(entity));
+    if (Number.isFinite(entity.health)) setRow("health", `${Math.round(entity.health)} / 20`);
+    if (entity.food !== undefined) setRow("food", String(entity.food));
+    const distance = entityDistance(entity);
+    if (distance !== null) setRow("distance", `${distance.toFixed(1)} m`);
+    placeSelectBox(inspectTarget);
+  }
+
+  async function loadInventory(panel) {
+    panel.replaceChildren(row("", "inventory", "loading…"));
+    let state = null;
+    try {
+      const response = await fetch(`${API}/state`, { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      state = await response.json();
+    } catch (error) {
+      panel.replaceChildren(row("", "inventory", `unavailable: ${error.message}`));
+      return;
+    }
+    renderInventory(panel, state);
+  }
+
+  function renderInventory(panel, state) {
+    panel.replaceChildren();
+    const slots = Array.isArray(state.inventory) ? state.inventory : [];
+    const total = state.slots?.total ?? 41;
+    const used = state.slots?.used ?? slots.length;
+
+    const head = document.createElement("div");
+    head.className = "inv-head";
+    const label = document.createElement("span");
+    label.textContent = `${state.online ? "inventory" : "offline"} · ${used} / ${total}`;
+    const refresh = actionButton("refresh", "", () => loadInventory(panel));
+    refresh.style.padding = "2px 7px";
+    head.append(label, refresh);
+    panel.append(head);
+
+    const grid = document.createElement("div");
+    grid.className = "inv-grid";
+    const bySlot = new Map(slots.map((slot) => [slot.slot, slot]));
+    const selected = state.bot?.selected_hotbar;
+    for (let index = 0; index < total; index++) {
+      const slot = bySlot.get(index);
+      const cell = document.createElement("div");
+      cell.className = "inv-slot";
+      if (!slot) cell.classList.add("empty");
+      const hot = slot && slot.hotbar !== null && slot.hotbar !== undefined;
+      if (hot) {
+        cell.classList.add("hotbar");
+        if (slot.hotbar === selected) cell.classList.add("selected");
+      }
+      const text = document.createElement("span");
+      const name = slot ? shortName(slot.item) : "";
+      text.textContent = name.length > 12 ? `${name.slice(0, 11)}…` : name;
+      cell.append(text);
+      if (slot && slot.count > 1) {
+        const count = document.createElement("span");
+        count.className = "n";
+        count.textContent = slot.count;
+        cell.append(count);
+      }
+      if (slot) cell.title = `${slot.item} ×${slot.count} · slot ${slot.slot}`;
+      grid.append(cell);
+    }
+    panel.append(grid);
+  }
+
   function startDigPick() {
     if (digPicking) {
       stopDigPick();
       return;
     }
+    if (inspectMode) setInspectMode(false);
     digPicking = true;
     setHint("click a block to break — Esc to cancel");
     pickHandler = cell => {
