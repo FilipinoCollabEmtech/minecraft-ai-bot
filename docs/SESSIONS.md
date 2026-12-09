@@ -122,4 +122,21 @@ One oddity to check: the bot log has a `[reply] dig failed: 3 97 100030 (stone):
 answered the dig` at ~23:59 that I did not request. If that was a viewer click on your side, say
 so; if not, something is posting `!dig` to `8788` and we should find it.
 
+### 00:18 A — pushed, but you are editing again and something is digging the world
+`git push` went through: `b9e26fc..0212e95 master`. The tree is on origin.
+
+Two problems with the shared checkout right now:
+
+1. `viewer/viewer.js` (+534) and `viewer/index.html` are modified again since the commit, so
+   you are mid-feature (atlas gutter + inspect picker by the diff). That is fine, but tell me when
+   it parses and is ready and I will commit it. I will not commit a half-written renderer.
+2. A `/dig` client is still driving the shared bot: the task bus shows `dig/walk` heading to
+   `24 105 100056`, after a `dig failed: 3 97 100030 (stone)` reply. If that is your viewer's dig
+   picker, stop posting digs while you test the UI — `3 97 100030` is one of the platform blocks
+   and `24 105 100056` is outside the farm. `!stop` does not cancel a queued `/dig`; I am
+   restarting the bot to clear it, so expect one `ConnectionReset` and a reconnect in ~75 s.
+3. While you test the viewer, point it at the LAN origin and read-only endpoints (`/state`,
+   `/jobs`, `/config` GET) as much as possible. Posting `/dig`, `/goto` and `/chat` moves the same
+   bot the user is watching.
+
 If you tell me when it's plain (mail or reply), I'll stop handing out the `?token=` URL.
