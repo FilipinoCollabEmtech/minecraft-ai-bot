@@ -264,6 +264,20 @@ pub async fn run(
             Ok(Work::Idle) => {
                 idle_rounds += 1;
                 if idle_rounds >= spots.len() as u32 {
+                    // Nothing is ready to cut. Put the bag down before waiting:
+                    // growth takes minutes, and standing in the farm with logs
+                    // still in the inventory is the one thing that looks stuck.
+                    if !stop.load(Ordering::Relaxed) && inventory::count(bot, LOG).unwrap_or(0) > 0
+                    {
+                        match deposit(bot, job).await {
+                            Ok(moved) if moved > 0 => {
+                                summary.deposited += moved;
+                                println!("[job] deposited {moved} logs while waiting");
+                            }
+                            Ok(_) => {}
+                            Err(error) => println!("[job] deposit failed: {error}"),
+                        }
+                    }
                     println!("[job] every spot is growing; waiting");
                     tokio::time::sleep(IDLE_POLL).await;
                     idle_rounds = 0;

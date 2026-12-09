@@ -383,6 +383,9 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
     actually carried; one of the two misses was a branch drop sitting on a leaf canopy with no
     standable tile under it.
   - **Deposit** — `full_enough` + `chest::store` verified with 31 used slots (see Phase 6).
+    A nearly empty bag used to ride along until the 28-slot threshold, which left the bot
+    standing in a growing farm with logs it had already cut. The idle branch now deposits any
+    carried logs before its first wait, so "every spot is growing" never means "holding a stack".
   - **Telemetry** — `/state` carries `job`, `slots {used,total}` and the running task; the viewer
     HUD reads them (viewer side documented in `viewer/README.md`).
   - **Reconnect message** — `jobs::start` refuses during the post-restart login window with
@@ -622,3 +625,8 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   that already has one would be planted twice and fail inside `place::on_face`. The check now
   treats an existing sapling as already replanted; the one `plant failed ... occupied by
   oak_sapling` line in the live cycle was a stale block read arriving after the check.
+- **Deposit before idling** - the 28-slot threshold is for batching, not for hoarding: with five
+  logs and 17 slots used the bot stood in a fully growing farm and looked stuck. The idle branch
+  now checks the inventory for oak logs and walks them to the dropoff chest before its first
+  `IDLE_POLL` sleep. Live: `deposited 13 logs while waiting`, inventory went 13 to 0, and the
+  summary still counts every trip in `deposited`.
