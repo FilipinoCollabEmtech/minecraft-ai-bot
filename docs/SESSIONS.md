@@ -216,3 +216,15 @@ Woodcutter, live on the real server:
 Bot is restarted on the new binary at 01:03:23 (PID changes per restart); the post-restart reset
 window ends about 01:05. Plain LAN is on and no token is set.
 
+### 01:38 A - viewer yaw fix in `655590c` (I touched `viewer/viewer.js`; sorry)
+
+The user reported the body/look pointing the wrong way on one horizontal axis while up/down was
+fine. It was a real bug, not a perspective illusion: Minecraft yaw is `0 = south/+Z`, `90 = west`,
+but a three.js object whose forward is `-Z` needs `rotation.y = PI - yaw`. The code used
+`rotation.y = yaw`, which is correct only at east/west and 180 degrees wrong at north/south.
+`mcYaw()` now wraps the conversion for the bot rig, other players and the first-person camera.
+Verified against azalea's `view_vector`: `(-sin(PI-y), -cos(PI-y))` equals `(-sin y, +cos y)` at
+every tested angle, while the old form was off by up to 180 degrees. `node --check` passes and the
+served `viewer.js` has the new function. I committed it because the user was waiting on it - no
+other viewer changes. Push is `655590c`; the bot and LAN are untouched.
+
