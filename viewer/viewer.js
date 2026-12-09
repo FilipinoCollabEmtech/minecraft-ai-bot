@@ -176,6 +176,15 @@
 
   const chunkKey = (cx, cz) => (cx + 32768) * 65536 + (cz + 32768);
 
+  /// Full cubes whose texture is see-through (leaves, glass). They must not
+  /// hide a neighbour's face, or looking through them shows the missing face
+  /// as a hole. They still hide their own faces against the same block, so a
+  /// canopy or a glass wall stays one surface instead of six per block.
+  function isSelfCulling(name) {
+    const k = name.replace(/^minecraft:/, "");
+    return k.includes("leaves") || k.includes("glass");
+  }
+
   /// Dense palette-index grids, one per chunk, so a face can ask what sits on
   /// the other side of it. Anything outside the grids (unloaded chunk, above
   /// the cutaway plane) reads as air and keeps its faces.
@@ -215,16 +224,17 @@
   }
 
   /// Which of the six faces a neighbour hides. An opaque neighbour hides the
-  /// face outright; a translucent block hides faces only against the same
-  /// block, so a wall of glass still reads as one pane rather than six.
-  function faceMask(chunks, x, y, z, id, opaque, translucent) {
+  /// face outright; a see-through block (translucent or cutout) hides faces
+  /// only against the same block, so a wall of glass still reads as one pane
+  /// rather than six and leaf faces do not z-fight with each other.
+  function faceMask(chunks, x, y, z, id, opaque, selfCull) {
     let mask = 0;
     for (let b = 0; b < 6; b++) {
       const [, dx, dy, dz] = NEIGHBOURS[b];
       const other = idAt(chunks, x + dx, y + dy, z + dz);
       if (other === 0) continue;
       if (opaque[other]) mask |= 1 << b;
-      else if (translucent[other] && other === id) mask |= 1 << b;
+      else if (other === id && selfCull[other]) mask |= 1 << b;
     }
     return mask;
   }
@@ -1268,7 +1278,7 @@
       keys.add(e.code);
       // A digit typed into the job form is text, not a shortcut.
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || "");
-      if (!typing && (e.code === "Digit1" || e.key === "1")) {
+      if (!typing && !e.repeat && (e.code === "Digit1" || e.key === "1")) {
         e.preventDefault();
         setInspectMode(!inspectMode);
       }
@@ -1374,19 +1384,27 @@
     const cutoff = cutaway && bot ? Math.floor(bot.y) + 2 : Infinity;
 
     const opaque = new Uint8Array(palette.length);
-    const translucent = new Uint8Array(palette.length);
+    const selfCull = new Uint8Array(palette.length);
     for (let i = 1; i < palette.length; i++) {
       const name = palette[i];
       if (isAirName(name)) continue;
-      if (isTranslucentBlock(name)) translucent[i] = 1;
-      else if (occupiesCell(name)) opaque[i] = 1;
+      if (isTranslucentBlock(name) || isSelfCulling(name)) {
+        selfCull[i] = 1;
+        continue;
+      }
+      if (!occupiesCell(name)) continue;
+      // A block with no geometry (light, barrier, structure_void) is invisible
+      // in the world. If it counted as solid it would cull the faces of every
+      // block around it, which is what put rectangular holes in the floor.
+      if (geometryFor(name) === emptyGeometry) continue;
+      opaque[i] = 1;
     }
 
     const chunks = indexChunks(data, cutoff);
     lastChunks = chunks;
     lastPalette = palette;
     lastBot = bot;
-    lastEntities = data.entities || [];
+    lastEntities = [];
     // Keyed by `palette index << 6 | face mask`, so every block sharing a name
     // and a visible-face set batches into one instanced mesh.
     const instances = new Map();
@@ -1404,7 +1422,7 @@
           const local = i >> 1;
           const worldX = chunk.x * 16 + (local & 15);
           const worldZ = chunk.z * 16 + (local >> 4);
-          const mask = faceMask(chunks, worldX, y, worldZ, idx, opaque, translucent);
+          const mask = faceMask(chunks, worldX, y, worldZ, idx, opaque, selfCull);
           if (mask === 63) {
             hidden++;
             continue;
@@ -1472,6 +1490,7 @@
       // Picking walks up from the hit mesh to this group.
       marker.userData.entity = entity;
       marker.userData.isBot = kind === "minecraft:player" && !!bot && !!entity.name && entity.name === bot.name;
+      lastEntities.push(entity);
       entityGroup.add(marker);
     }
 
@@ -1733,6 +1752,7 @@
 
   function setInspectMode(on) {
     inspectMode = !!on;
+    if (inspectMode && digPicking) stopDigPick();
     const button = document.getElementById("btn-inspect");
     if (button) {
       button.classList.toggle("on", inspectMode);
@@ -1746,6 +1766,9 @@
     inspectTarget = null;
     const card = document.getElementById("inspect");
     if (card) card.hidden = true;
+    const miss = document.getElementById("inspect-miss");
+    if (miss) miss.hidden = true;
+    clearTimeout(inspectMissTimer);
     if (selectGroup) selectGroup.visible = false;
   }
 
@@ -1925,20 +1948,25 @@
     } else {
       const entity = pick.entity;
       const live = pick.isBot && lastBot ? lastBot : null;
-      title.textContent = entity.name || shortName(entity.kind);
+      const kind = entity.kind || "minecraft:unknown";
+      const living = kind.includes("player") || (kind !== "minecraft:item" && kind !== "minecraft:experience_orb");
+      title.textContent = entity.name || shortName(kind);
       body.append(
-        row("kind", "kind", entity.kind || "unknown"),
+        row("kind", "kind", kind),
         row("pos", "position", formatPos(live || entity)),
-        row("distance", "distance", pick.isBot ? "0.0 m" : `${(entityDistance(entity) ?? pick.distance).toFixed(1)} m`),
-        row("health", "health", Number.isFinite(live?.health ?? entity.health) ? `${Math.round(live?.health ?? entity.health)} / 20` : "–")
+        row("distance", "distance", pick.isBot ? "0.0 m" : `${(entityDistance(entity) ?? pick.distance).toFixed(1)} m`)
       );
+      const health = live?.health ?? entity.health;
+      if (living && Number.isFinite(health)) {
+        body.append(row("health", "health", `${Math.round(health)} / 20`));
+      }
       if ((live?.food ?? entity.food) !== undefined) {
         body.append(row("food", "food", String(live?.food ?? entity.food)));
       }
       if ((live?.gamemode ?? entity.gamemode) !== undefined) {
         body.append(row("mode", "mode", String(live?.gamemode ?? entity.gamemode)));
       }
-      if (Number.isFinite(entity.yaw)) {
+      if (kind.includes("player") && Number.isFinite(entity.yaw)) {
         body.append(row("yaw", "yaw", `${Math.round(entity.yaw)}°`));
       }
 

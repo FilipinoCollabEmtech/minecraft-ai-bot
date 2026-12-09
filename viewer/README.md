@@ -39,7 +39,7 @@ Three.js and the Minecraft assets are bundled locally, so the viewer works offli
 
 The rendering approach follows [PrismarineJS/prismarine-viewer](https://github.com/PrismarineJS/prismarine-viewer): a pre-generated texture atlas plus block-state/model data, with instanced textured cubes.
 
-- `assets\textures.png` — 1024×512 block texture atlas, loaded with `flipY = false` so UV offsets in the model data address it directly.
+- `assets\textures.png` — 1024×512 block texture atlas, loaded with `flipY = false` so UV offsets in the model data address it directly. At startup the viewer copies each 16×16 tile into a padded canvas with a 4px edge-clamped gutter, and remaps every UV rect into that cell. The gutter keeps mipmaps from blending a transparent neighbour into a tile's edge, which would otherwise show as fringes and pinholes at distance. Opened as `file://` the canvas would be tainted, so it falls back to the raw atlas without mipmaps.
 - `assets\blockStates.js` — per-block models/UVs wrapped as `window.BLOCK_STATES`.
 - Grass, leaves, water and redstone use the same tint approach prismarine uses: grayscale atlas textures colored at render time.
 - `assets\steve.png` and `assets\hud\` — the player skin and the health/food icons drawn on the nameplate above the bot.
@@ -53,7 +53,14 @@ that fills its cell hides the matching face of its neighbour, five faces of a
 slab hide the sixth, and a block fully enclosed by solid blocks emits no
 geometry at all — it is dropped before an instance matrix is written. Water,
 glass and ice only cull against themselves, so a wall of glass stays one pane
-and the block behind it still shows through.
+and the block behind it still shows through. Leaves count as see-through too:
+they hide other leaf faces but not the log or ground behind them.
+
+A block with no geometry at all — `light`, `barrier`, `structure_void` — never
+culls a neighbour. Treating it as a full cube would erase the faces around it
+while drawing nothing itself, which showed up as rectangular holes in floors.
+The face test asks `geometryFor` before trusting a block, so an invisible block
+leaves the surface behind it intact.
 
 Each chunk is first rasterised into a dense palette-index grid so a face can
 ask what sits on the other side of it. Blocks outside the grid (unloaded
@@ -78,12 +85,30 @@ The **Jobs** button opens the farm builder. It lists the jobs saved in `config\j
 
 Picking needs the bot process running, because the page reads the job list and writes the job file through the API. Served from the LAN origin everything is relative; opened as `file://` the panel targets `127.0.0.1:8788`. Viewing `world_state.js` alone needs no bot.
 
+## Inspect
+
+The bottom-centre **⌖ Inspect** button (or the `1` key) arms a picker. Click anything in
+the world — the bot, another player, a mob, a dropped item, or a block — and a small card
+shows its kind, position, distance and, for living things, health. The card follows a
+moving entity and a cyan box marks the selection. Blocks get a **Copy coords** button.
+
+Selecting the bot adds an **Inventory** button that opens the bot's 41 slots from
+`GET /state` (with a refresh button), and outlines the selected hotbar slot. Nothing polls
+while the inventory is closed.
+
+Inspect mode and the job builder both own the click: arming a job **Set** button turns inspect
+off, and while inspect is on a click inspects instead of filling a field. **Esc** backs out of
+dig picking, then inspect mode, then closes the card. The markup and CSS live in `index.html`;
+`viewer.js` only reads `inspect`, `insp-*`, `btn-inspect` and `t-*` ids, so it can be restyled.
+
 ## Controls
 
 - **Left-drag** — look around
 - **WASD / arrows** — fly horizontally
 - **Space / E** — fly up, **Shift / Q** — fly down
 - **Scroll** — adjust fly speed
+- **1** — toggle the inspect picker (click things for an info card)
+- **Esc** — cancel picking, leave inspect mode, or close the card
 - **Focus bot** — third-person camera near the bot
 - **Top view** — overhead view of the bot area
 - **Cutaway: on/off** — hide blocks above the bot so it stays visible underground
