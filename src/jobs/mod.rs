@@ -217,7 +217,10 @@ pub fn start(bot: &Client, id: &str) -> Result<(), String> {
         return Err(format!("job {id} is disabled"));
     }
     if !crate::sense::online() {
-        return Err("not in a world".to_owned());
+        // After a gap the bot is usually mid-login, not broken. The session
+        // lives server-side for a while, so the reconnect takes tens of seconds
+        // and the first command lands in that window often enough to matter.
+        return Err("bot is still joining the world; try again in a few seconds".to_owned());
     }
     let problems = spec.validate();
     if !problems.is_empty() {

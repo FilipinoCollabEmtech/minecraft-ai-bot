@@ -4,9 +4,13 @@
 
   const canvasHost = document.getElementById("viewport");
 
-  let scene, camera, renderer, worldGroup, botGroup, lineGroup, entityGroup, overlayGroup;
+  let scene, camera, renderer, worldGroup, botGroup, lineGroup, entityGroup, overlayGroup, digGroup;
   /// Called with `{x, y, z}` when the user clicks a block in pick mode.
   let pickHandler = null;
+  /// The block the `Break block` button is working on, if any.
+  let digTarget = null;
+  let digPoll = 0;
+  let digPicking = false;
   let steveParts = null;
   let statusCanvas = null;
   let statusCtx = null;
@@ -1020,8 +1024,11 @@
     entityGroup = new THREE.Group();
     // Job markup lives outside worldGroup so a snapshot rebuild does not wipe it.
     overlayGroup = new THREE.Group();
+    // The dig marker gets its own group: `setOverlay` is the job panel's and
+    // clears everything in `overlayGroup` on every edit.
+    digGroup = new THREE.Group();
     botGroup = makeBotMarker();
-    scene.add(worldGroup, lineGroup, entityGroup, overlayGroup, botGroup);
+    scene.add(worldGroup, lineGroup, entityGroup, overlayGroup, digGroup, botGroup);
 
     bindControls();
     // Debug handle: jump the free camera to a coordinate from the console.
@@ -1066,6 +1073,7 @@
       e.currentTarget.textContent = firstPerson ? "Third person" : "First person";
       if (botGroup.visible || firstPerson) focusBot();
     });
+    document.getElementById("btn-dig")?.addEventListener("click", startDigPick);
 
     loadSnapshot();
     setInterval(loadSnapshot, 1500);
@@ -1110,6 +1118,7 @@
 
     window.addEventListener("keydown", e => {
       keys.add(e.code);
+      if (e.key === "Escape" && digPicking) stopDigPick();
       if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
     });
     window.addEventListener("keyup", e => keys.delete(e.code));
@@ -1435,6 +1444,200 @@
   function decodeBase36(ch) {
     const v = parseInt(ch, 36);
     return Number.isNaN(v) ? 0 : v;
+  }
+
+  // --- break a block -------------------------------------------------------
+  //
+  // The bot does the walking and the digging; the page picks the block and
+  // narrates the stages the bot reports back. `/dig` answers as soon as the
+  // work is queued, because a request that blocked for the length of a dig
+  // could not show progress, so the status line is polled from `/state` until
+  // the task closes.
+
+  // Same origin when the bot serves the page (loopback or LAN), which is how a
+  // phone reaches the API at all: `127.0.0.1` on a phone is the phone. A
+  // `file://` page has no origin, so loopback is the only thing left to try.
+  const API = location.protocol === "file:" ? "http://127.0.0.1:8788" : location.origin;
+
+  // --- telemetry HUD -------------------------------------------------------
+  //
+  // One `/state` read a second fills the panel in the top-right. Same endpoint
+  // the job panel uses; this side only reads. A hidden tab does not poll, which
+  // matters when the page is a phone in a pocket.
+
+  const t = {
+    dot: document.getElementById("t-dot"),
+    name: document.getElementById("t-name"),
+    health: document.getElementById("t-health"),
+    food: document.getElementById("t-food"),
+    mode: document.getElementById("t-mode"),
+    pos: document.getElementById("t-pos"),
+    sense: document.getElementById("t-sense"),
+    slots: document.getElementById("t-slots"),
+    job: document.getElementById("t-job"),
+  };
+
+  function setField(el, text, title) {
+    if (!el) return;
+    el.textContent = text;
+    if (title !== undefined) el.title = title;
+  }
+
+  function clearTelemetry() {
+    if (t.dot) t.dot.className = "t-dot offline";
+    for (const key of ["health", "food", "mode", "pos", "sense", "slots", "job"]) {
+      setField(t[key], "–", "");
+    }
+  }
+
+  async function pollTelemetry() {
+    if (document.visibilityState === "hidden") return;
+    let state;
+    try {
+      const response = await fetch(`${API}/state`, { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      state = await response.json();
+    } catch {
+      clearTelemetry();
+      return;
+    }
+    if (!state || !state.online) {
+      clearTelemetry();
+      return;
+    }
+
+    const bot = state.bot || {};
+    const sense = state.sense || {};
+    const slots = state.slots || {};
+    const task = state.task;
+
+    if (t.dot) {
+      t.dot.className = "t-dot " + (state.busy ? "busy" : "online");
+      t.dot.title = state.busy ? "busy" : "online";
+    }
+    setField(t.health, `${Math.round(bot.health ?? 0)} / 20`);
+    setField(
+      t.food,
+      `${bot.food ?? "–"}${bot.saturation > 0 ? ` (+${Number(bot.saturation).toFixed(1)})` : ""}`,
+    );
+    setField(t.mode, `${bot.gamemode ?? "?"}${bot.instant_break ? " · instant" : ""}`);
+    setField(
+      t.pos,
+      `${Number(bot.x).toFixed(1)} ${Number(bot.y).toFixed(1)} ${Number(bot.z).toFixed(1)}`,
+    );
+    setField(t.sense, `${Number(sense.hz || 0).toFixed(1)} Hz · ${sense.age_ms ?? "–"} ms`);
+    setField(t.slots, `${slots.used ?? "–"} / ${slots.total ?? "–"}`);
+    if (task) {
+      setField(t.job, `${task.kind || "task"} · ${task.stage || "?"}`, task.detail || "");
+    } else {
+      setField(t.job, "idle", "");
+    }
+  }
+
+  pollTelemetry();
+  setInterval(pollTelemetry, 1000);
+
+  function startDigPick() {
+    if (digPicking) {
+      stopDigPick();
+      return;
+    }
+    digPicking = true;
+    setHint("click a block to break — Esc to cancel");
+    pickHandler = cell => {
+      stopDigPick();
+      digAt(cell);
+    };
+  }
+
+  function stopDigPick() {
+    digPicking = false;
+    pickHandler = null;
+    setHint(null);
+  }
+
+  function setHint(text) {
+    const hint = document.getElementById("job-hint");
+    if (!hint) return;
+    hint.hidden = !text;
+    if (text) hint.textContent = text;
+  }
+
+  async function digAt(cell) {
+    digTarget = cell;
+    markDig(cell, 0x63e6ff);
+    showDig(`dig ${cell.x} ${cell.y} ${cell.z} — sending`, "");
+    try {
+      const response = await fetch(`${API}/dig`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(cell),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    } catch (error) {
+      markDig(cell, 0xff7b7b);
+      showDig(`dig did not start: ${error.message}`, "bad");
+      return;
+    }
+    clearTimeout(digPoll);
+    pollDig();
+  }
+
+  async function pollDig() {
+    let task = null;
+    try {
+      const response = await fetch(`${API}/state`, { cache: "no-store" });
+      if (response.ok) task = (await response.json()).task;
+    } catch {
+      // The bot may be restarting; the last line stays on screen.
+      return;
+    }
+
+    if (!task) {
+      showDig("no task reported — the bot is not connected", "bad");
+      return;
+    }
+    // A stale task from an earlier dig is not this one; wait for ours.
+    const target = task.target;
+    const mine =
+      digTarget && target &&
+      target.x === digTarget.x && target.y === digTarget.y && target.z === digTarget.z;
+    if (task.kind !== "dig" || !mine) return;
+
+    const seconds = (task.elapsed_ms / 1000).toFixed(1);
+    const text = `dig ${digTarget.x} ${digTarget.y} ${digTarget.z}\n${task.stage}  ${task.detail}\n${seconds}s`;
+    if (task.finished) {
+      showDig(text, task.ok ? "ok" : "bad");
+      markDig(digTarget, task.ok ? 0x4ade80 : 0xff7b7b);
+      return;
+    }
+    showDig(text, "");
+    digPoll = setTimeout(pollDig, 350);
+  }
+
+  function showDig(text, kind) {
+    const el = document.getElementById("dig-status");
+    if (!el) return;
+    el.hidden = false;
+    el.textContent = text;
+    el.className = kind;
+  }
+
+  function markDig(cell, color) {
+    if (!digGroup) return;
+    for (const child of [...digGroup.children]) {
+      digGroup.remove(child);
+      child.geometry?.dispose();
+    }
+    const geometry = new THREE.BoxGeometry(1.02, 1.02, 1.02);
+    const fill = new THREE.Mesh(geometry, overlayMaterial(color, 0.16));
+    fill.position.set(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5);
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geometry),
+      new THREE.LineBasicMaterial({ color })
+    );
+    edges.position.copy(fill.position);
+    digGroup.add(fill, edges);
   }
 
   function aimAt(target) {

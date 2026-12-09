@@ -8,7 +8,6 @@
 
 pub mod approach;
 pub mod chest;
-pub mod hotbar;
 pub mod mine;
 pub mod place;
 

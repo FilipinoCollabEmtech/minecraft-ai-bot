@@ -14,7 +14,7 @@ Azalea-based Minecraft 26.3 bot that joins `stem.acore.qzz.io:25565` with an off
 
 ## World Viewer
 
-Open `viewer\index.html` in a browser while the bot is running. It renders a 5×5 chunk area around the bot with Minecraft textures and block models adapted from prismarine-viewer, plus a cyan bot model with a facing arrow and chunk boundary boxes. Drag to look, WASD to fly, Space/Shift for vertical movement, scroll for speed; cutaway, texture, and first-person toggles are in the toolbar. See `viewer\README.md` for details.
+The bot prints a LAN URL on startup (`viewer on http://192.168.1.100:6767 (LAN)`); open it from this machine or a phone on the same network. `viewer\index.html` still opens directly for offline viewing. It renders a 5×5 chunk area around the bot with Minecraft textures and block models adapted from prismarine-viewer, plus a cyan bot model with a facing arrow and chunk boundary boxes. Drag to look, WASD to fly, Space/Shift for vertical movement, scroll for speed; cutaway, texture, and first-person toggles are in the toolbar. See `viewer\README.md` for details.
 
 ## Project layout
 

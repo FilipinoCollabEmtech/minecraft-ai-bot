@@ -9,7 +9,9 @@
 (() => {
   "use strict";
 
-  const API = "http://127.0.0.1:8788";
+  // Same origin when the bot serves the page; loopback for a `file://` page.
+  // See the note in viewer.js: a phone needs one listener, not two ports.
+  const API = location.protocol === "file:" ? "http://127.0.0.1:8788" : location.origin;
   const COLORS = {
     area: 0x3ddc84,
     spot: 0xffd54a,

@@ -10,7 +10,28 @@ Standalone 3D renderer for the chunks the bot has loaded. The Rust bot writes `w
 powershell -File D:\Projects\Minecraft_Ai\run.ps1
 ```
 
-2. Open `viewer\index.html` in a browser. Double-clicking the file works — no web server needed.
+2. The bot prints the URL it detected:
+
+```text
+viewer on http://192.168.1.100:6767 (LAN)
+```
+
+Open that address — from this machine, or from a phone on the same network. One listener serves
+the page, its scripts and the API, so the job buttons are same-origin and need no CORS.
+
+`viewer\index.html` still opens directly (`file://`) for looking at `world_state.js` offline; in
+that mode the job panel talks to `127.0.0.1:8788` and only works on this machine.
+
+### Network settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MC_LAN` | on | `off` / `0` / `no` / `false` disables the LAN listener; any other value is the bind address |
+| `MC_VIEWER` | `viewer` | static root served on the LAN listener |
+| `MC_LAN_TOKEN` | unset | shared secret; first request uses `?token=…`, which sets a week-long `mc` cookie |
+
+With `MC_LAN_TOKEN` set, a missing or wrong token answers `401` with a hint. The page, every
+script and every API call then need the cookie, so a neighbour cannot drive the bot.
 
 Three.js and the Minecraft assets are bundled locally, so the viewer works offline.
 
@@ -52,10 +73,10 @@ The **Jobs** button opens the farm builder. It lists the jobs saved in `config\j
 - **+ Job** creates a woodcutter job. Each `Set` button arms the world for clicking: click a block in the 3D view to fill that field.
 - Colours in the world match the panel: green box = sapling area, yellow = a sapling spot (a dirt block), cyan = the necessities chest, red = the dropoff chest.
 - Spots stay armed after a click so several dirt blocks can be added in a row. Esc or **Stop picking** ends it.
-- **Save** validates and writes the job through the bot's control API (`POST /config` on `127.0.0.1:8788`). The API rejects a job whose spots fall outside its area, so the error appears in the panel before anything is farmed.
+- **Save** validates and writes the job through the bot's control API (`POST /config`, same origin). The API rejects a job whose spots fall outside its area, so the error appears in the panel before anything is farmed.
 - A job runs with **Start** (or `!job <id>` in chat) and stops with **Stop** (or `!job stop`).
 
-Picking needs the bot process running, because the page reads the job list and writes the job file through its control API. Viewing the world only needs `world_state.js`.
+Picking needs the bot process running, because the page reads the job list and writes the job file through the API. Served from the LAN origin everything is relative; opened as `file://` the panel targets `127.0.0.1:8788`. Viewing `world_state.js` alone needs no bot.
 
 ## Controls
 
@@ -72,6 +93,11 @@ Picking needs the bot process running, because the page reads the job list and w
 The top-left readout shows frame rate, frame time, and how many blocks the face
 culler dropped from the last snapshot.
 
+The panel top-right is the telemetry HUD: connection state, health, food, gamemode, position,
+sense rate, used inventory slots, and the current task's stage (hover for the detail). It polls
+`/state` once a second and pauses while the tab is hidden. The markup and CSS are a template —
+restyle or delete it freely; `viewer.js` only reads the `t-*` ids.
+
 The Steve figure with the nametag, hearts and hunger bar is the bot; wire boxes are loaded chunk bounds.
 
 ## Data flow
@@ -84,11 +110,12 @@ The Steve figure with the nametag, hearts and hunger bar is the bot; wire boxes 
 - encodes each block as a two-character palette index per layer
 - atomically rewrites `viewer/world_state.js` as `window.WORLD_STATE = {...};`
 
-The viewer reads that file for the world. The job panel is the one exception to the read-only flow: it talks to the bot's loopback control API to list, start, stop and save jobs.
+The viewer reads that file for the world. The job panel is the one exception to the read-only flow: it calls the bot's control API on the same origin (or `127.0.0.1:8788` when opened from `file://`) to list, start, stop and save jobs. The telemetry HUD reads `/state` directly, so it stays live at 1 Hz even when the world snapshot is two seconds old.
 
 ## Limits
 
 - Renders a 5×5 chunk window around the bot, not the entire loaded world.
 - Uses 1.21.4 models/textures; blocks added in later versions render as flat colors.
 - Snapshot cadence is 2 seconds; camera movement is independent of the bot.
+- The LAN listener is unauthenticated unless `MC_LAN_TOKEN` is set; treat it as a trusted-LAN feature.
 - No biome-based per-region tinting, block rotations, or animated textures yet.

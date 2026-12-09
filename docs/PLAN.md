@@ -1,7 +1,7 @@
 # Minecraft AI Bot — Build Agenda
 
 Living plan. Tick phases as they land; append to the progress log at the bottom.
-Last updated: Phase 6 in live verification; `!sight` face diagnostics; leg attempt TTL.
+Last updated: Phase 7 in progress; eat, durability restock and deposit verified live; LAN token gate tested.
 
 ---
 
@@ -44,8 +44,16 @@ cargo build --release
 ```
 
 - Nightly toolchain pinned in `rust-toolchain.toml`.
-- azalea pinned to the workspace rev so `cargo update` cannot move the API:
-  `d3f0ed613c07c9dcf6046271a6b721553ac39034` (`0.16.0+mc26.3`, branch `main`).
+- azalea is **vendored as a local checkout**, not pulled from git:
+  `D:\Projects\azalea`, pinned at rev `d3f0ed613c07c9dcf6046271a6b721553ac39034`
+  (`0.16.0+mc26.3`, branch `main`), with two local corrections. Upstream `main` still
+  ships them, so do not repoint the dependency at the git rev until they land:
+
+  | file | change | why |
+  |---|---|---|
+  | `azalea-protocol/src/packets/game/s_player_action.rs` | `Action` gains `ChangeDestroyDirection = 1`; every later id shifts up one; `DropItem`/`DropAllItems` swapped to match 26.3; `Stab = 8` added | 26.3 added `CHANGE_DESTROY_DIRECTION` at id 1. With the old enum every action from 1 up was one id low on the wire, so `StopDestroyBlock` arrived as `ABORT_DESTROY_BLOCK`. 26.3 commits a survival break on STOP, so **no survival block could ever break** while creative (which never sends it) worked. |
+  | `azalea-client/src/plugins/mining.rs` | `GRACE_TICKS` 300 → 12 | The 300 was added when a client-side stop raced the server's timer. On 26.3 the stop is what commits the break, and 300 ticks means every block costs an extra 15 s. Twelve ticks (0.6 s) covers a 400 ms round trip, which is the only thing the gap has to absorb. |
+
 - Everything on `D:`; scratch in `D:\Temp`.
 - The server hibernates with nobody online. **Two binaries:**
 
@@ -58,9 +66,21 @@ cargo build --release
   wait for `keeper: online`. Never run two copies of the same username; `duplicate_login` makes
   them trade the session forever.
 
+- **Restarting:** a force-killed bot leaves a session the server still believes in. The next
+  login gets one `ConnectionReset` (`Os 10054`) roughly **60–70 s after joining**, azalea
+  reconnects on its own, and the new session then lasts indefinitely. Wait ~75 s after a restart
+  before judging anything — a dig fired inside that window lands on a socket that is already
+  dead, shows no acks and no block update, and looks exactly like a broken miner. This is what
+  every "the bot disconnects every minute" report was.
+
+- **Survival mining, verified on Paper 26.3** (local `D:\Temp\paper263` and the live server):
+  `StartDestroyBlock` arms the server's timer but never finishes the block; `StopDestroyBlock`
+  is what commits the break, and it must arrive after the server's own timer has caught up.
+  Before the fork corrections no survival block could break, ever.
+
 ## 4. Verified azalea API inventory
 
-Checked against `D:\Rust\cargo\git\checkouts\azalea-55f499961895c5bc\d3f0ed6`. Do not guess
+Checked against `D:\Projects\azalea` (the pinned checkout). Do not guess
 these at implementation time; re-verify if the pin changes.
 
 **Senses**
@@ -116,6 +136,14 @@ these at implementation time; re-verify if the pin changes.
   click(ClickOperation), close()}`; `Drop` closes
 - `ClickOperation::{Pickup, QuickMove, Swap(SwapClick), Throw, ...}`
 - `Client::{set_selected_hotbar_slot, selected_hotbar_slot, get_inventory}`
+- `SwapClick { source_slot: u16, target_slot: u8 }` — `target_slot` is a hotbar index for
+  `0..=8` and `40` for the offhand; **there is no swap target for armour**, which is why
+  `inventory::equip` uses pickup-and-place there.
+- `Menu::{slot(i), slots(), player_slots_range(), hotbar_slots_range()}`; player-menu layout is
+  `5..=8` armour, `9..=35` main, `36..=44` hotbar, `45` offhand. The player's 36 slots move with
+  an open container, so a click has to translate through `player_slots_range().start()`.
+- `Client::wait_ticks(n)` / `wait_updates(n)` — a click's effect is the *server's* menu, which
+  arrives a tick or two later; `inventory` polls the menu instead of sleeping.
 
 **World**
 
@@ -154,11 +182,13 @@ src/
 │  ├─ bubble.rs            BUBBLE = 32, in_bubble, waypoints
 │  ├─ moves.rs             primitive costs + MLG/boost gating
 │  └─ unstick.rs           5 s no-progress watchdog
+├─ inventory.rs            what the bot carries, and moving it the way a player would
 ├─ hands/
-│  ├─ blocks.rs            break_block (aim-verified), place_block
-│  ├─ hotbar.rs            ensure_in_hotbar
-│  ├─ chest.rs             open / read / take / deposit
-│  └─ crafting.rs          (later)
+│  ├─ mod.rs               block reads, crosshair, reach
+│  ├─ mine.rs              break a block (aim, hold, server confirmation) + raw dig harness
+│  ├─ place.rs             place on a face (aim-verified)
+│  ├─ approach.rs          reach, not sight: a standable tile near a block
+│  └─ chest.rs             open / read / take / deposit
 ├─ skills/
 │  ├─ mod.rs               Skill trait + registry (stub until Phase 6)
 │  ├─ woodcutter/          mod, scan, classify, harvest, replant
@@ -214,8 +244,20 @@ open time, with the position in the message.
 
 ## 7. HTTP API
 
-Loopback only, `127.0.0.1:8788`, CORS `*` so a `file://` viewer can call it. Local control
-surface; no remote exposure.
+Two listeners share one router (`control::router`):
+
+- **Loopback** `127.0.0.1:8788` — CORS `*` so a `file://` viewer can call it. Local control
+  surface.
+- **LAN** `0.0.0.0:6767` (`control::DEFAULT_LAN_ADDR`) — the same API plus the `viewer/` static
+  files on one origin, so a phone loads the page and its buttons work with relative URLs. The
+  bot prints the URL it detected, e.g. `viewer on http://192.168.1.100:6767 (LAN)`.
+
+The LAN listener is the only non-loopback socket in the process. `MC_LAN=off` (or `0`/`no`/
+`false`) disables it, any other `MC_LAN` value is parsed as the bind address, `MC_VIEWER=<dir>`
+changes the static root (default `viewer`), and `MC_LAN_TOKEN=<secret>` puts a cookie gate in
+front: the first request carries `?token=…`, which sets `mc=…`
+(`Path=/; SameSite=Lax; Max-Age=604800`), and every later page, script and API call is
+authorised by that cookie. Unset means no gate, which is right for a trusted LAN.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -286,8 +328,9 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   *Landed:* `mine` (aim → crosshair verify → mine → block-id compare → retry) and `place`
   (face-specific: aim inside the face, verify direction, interact, compare). `approach` (walk to a
   tile in reach with a clear ray). `chest::store`/`take` verified from menu deltas rather than
-  click counts, so a full chest reports what did not fit. `hotbar::ensure` moves an item from the
-  main inventory into the hand. Durability swap still open.
+  click counts, so a full chest reports what did not fit. `inventory::hold` moves an item from the
+  main inventory into the hand with a number-key swap, and `inventory::equip` fills an armour or
+  offhand slot with a pickup-and-place. Durability swap still open.
 - [x] **Phase 4 — Config + loopback API**
   `config/jobs.json` schema + validation, `/config`, `/jobs/*`.
   *Landed:* schema, validation, atomic save, `!jobs`, `!job <id>`, `!tree <x y z>`, and
@@ -302,15 +345,41 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   `POST /config`, which validates before writing and returns the reason inline.
   *Tested:* in the browser against a live snapshot and the running bot's API — pick, add spot,
   overlay redraw, and a `/config` GET→POST→GET round-trip that preserves `sapling_spots`.
-- [~] **Phase 6 — Woodcutter executor**
+- [x] **Phase 6 — Woodcutter executor**
   Scan → classify → harvest → replant → deposit, restocking saplings and holding an axe.
   *Landed:* the whole cycle in `jobs/woodcutter.rs`. Classification is trunk height and branch
   count (`small` / `large`); 2×2 trunks are detected by having no log above the dirt and fall back
   to nearest-log base detection. Harvest is bottom-up with leaves cleared lazily, and logs that
   cannot be reached from any standable tile are counted as `unreachable` instead of retried.
-  *Test pending:* chop + replant one spot; `/setblock` a 2×2; fill 28 slots and watch the deposit.
-- [ ] **Phase 7 — Polish**
+  *Live cycle, `test-oak`:* `7 trees · 22 logs · 9 replanted · 4 unreachable (stopped)` — chop,
+  leaf clearing, replant on the same dirt, and the idle wait all ran unattended. The two gaps from
+  that cycle are closed: a 2×2 trunk made of 16 `setblock` logs is classified as
+  `large oak · 16 logs (4 trunk, 4 high)` and its base logs break, and the deposit path fires at
+  `deposit_at_slots` — with 31 slots used, `test-oak` finished
+  `5 trees · 14 logs · 5 replanted · 14 deposited · 3 unreachable (stopped)`.
+- [~] **Phase 7 — Polish**
   Eat when food < threshold, deposit thresholds, error recovery, dashboard telemetry.
+  *Landed:*
+  - **Eat** — `inventory::eat_until` holds the first carried food from `FOODS`, uses it, and
+    re-reads the server's hunger value; the woodcutter calls it below 15 and stops at 19, at most
+    four items per call. Live `!eat`: `ate cooked_beef +8, cooked_beef +8, cooked_beef +4`,
+    food 0 → 20. The first attempt failed because `start_use_item` aimed at a block sends
+    `ServerboundUseItemOn`, which the server does not eat through; the head now turns up for the
+    use and the previous direction is restored.
+  - **Durability** — `inventory::durability` reads `MaxDamage`/`Damage`; `hold_any_with_uses`
+    refuses an axe with 32 or fewer uses left, and the woodcutter withdraws replacements from
+    `necessities`, judging each withdrawal before trying the next axe type. Live: with only an
+    11/1561 diamond axe carried, the job took 1 from `-3 97 100032` and cut with the fresh one
+    (`[tool] oak_log: diamond_axe in slot 2`). `!tools` prints every carried axe with its uses.
+  - **Deposit** — `full_enough` + `chest::store` verified with 31 used slots (see Phase 6).
+  - **Telemetry** — `/state` carries `job`, `slots {used,total}` and the running task; the viewer
+    HUD reads them (viewer side documented in `viewer/README.md`).
+  - **Reconnect message** — `jobs::start` refuses during the post-restart login window with
+    `bot is still joining the world; try again in a few seconds` instead of `not in a world`.
+  *Open:* a job that is already running when the client drops ends with reason `disconnected`
+  and is not resumed automatically; leaves still cost one axe durability each when every hotbar
+  slot is occupied (an empty slot is preferred when there is one); no history or charts beyond
+  the live HUD numbers.
 - [ ] **Later — Movement skills**
   `skills/movement/mlg.rs` (fall_distance > 3 + water bucket → place, reclaim, refund cost 4),
   `skills/movement/boost.rs` (wind charge, `ItemKind::WindCharge`, cost 6 edge).
@@ -337,6 +406,25 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
 - **`start_mining` and `block_interact` are forced calls.** They send the packet regardless of
   the crosshair; the server still validates reach. Verify `hit_result()` first and the block id
   afterwards, or failures are silent.
+- **azalea's tool table cannot be trusted for mining speed.** Asked for stone with a diamond
+  pickaxe in the hotbar, `best_tool_in_hotbar_for_block` answered slot 0 — the stone — at
+  `0.0067/tick`, i.e. bare hand. Its mining plugin then held the swing for 146 ticks on a block
+  that needs 6. `hands::mine` computes the hold from vanilla's formula against the tool's own
+  `Tool` component and drives the packets itself; `stone → 6 ticks` is what the trace reports.
+- **`HolderSet::contains` never sees a tag's contents.** A tag arrives from the item JSON and from
+  the wire as `HolderSet::Named { key, contents: [] }` — the name, with the member list left empty
+  because nothing resolves it afterwards. `contains` tests that empty vector, so every rule in a
+  `minecraft:tool` component misses and the speed falls back to bare hand. That is the real cause
+  of the 0.0067/tick above, and it also breaks azalea's own `azalea-entity::mining`. `mine::in_set`
+  maps the tag name onto the generated tables in `azalea_registry::tags::blocks` and treats an
+  unknown tag as a miss.
+- **The hold length is the dig's cost.** 26.3 commits a survival break on `StopDestroyBlock`, so a
+  client that stops late pays for every block. `[dig] stop … after N ticks` in the log is the
+  number to watch when a farm feels slow.
+- **Inventory changes go through the menu, never through the component.** `Inventory` is a local
+  copy; editing it desyncs from the server and the correction loses items. `inventory::hold` is a
+  number-key swap, `inventory::move_to` is pickup-then-place, and both poll the server's menu for
+  the result instead of trusting the click.
 - **Concurrent `cargo build` and a running bot deadlock the linker** (`Access is denied` on the
   exe). Kill `minecraft_ai_bot` before building, in its own command — killing it inside a build
   command tears down the shell before cargo starts.
@@ -348,6 +436,13 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   surfaced as `channel lagged` warnings and dropped connections. It now snapshots the components
   in the system and does the scan on its own thread, one export at a time, with a drop guard on
   the busy flag.
+- **`packet-event` is a trap; read the packet messages instead.** Enabling that feature forwards
+  *every* game packet through the swarm's per-client channel, one handler call at a time. A busy
+  server pushes it past a thousand items (`The client's Event channel has more than 1,000 items!`),
+  the handler falls behind, and the bot stops answering chat and the control API while its socket
+  is perfectly healthy — with `GameTick is more than 10 ticks behind` warnings alongside. A
+  `GameTick` system with `MessageReader<ReceiveGamePacketEvent>` sees the same packets with no
+  queue and no feature flag.
 - **Block scans are bounded.** `sense::around` caps the radius at 32 (65³ ≈ 275k reads) and results
   at 4096. The woodcutter gets its own wider scan; nothing polls blocks at 10 Hz.
 - **Bots and blocks both sit on `x.5`.** A ray aimed at a block centre from a bot sharing that
@@ -442,6 +537,57 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
 - **`!sight <x y z>`** — prints eye position, reach, `can_hit`, the six face rays with the block
   each hit, then the standable tiles in reach with their sight flag. Added after two rounds of
   geometry reasoning about a leaf that was not where the reasoning said it was.
-- **Stale-binary trap** — a rebuild that succeeds while an old bot still runs means every test
+- **Stale-binary trap** - a rebuild that succeeds while an old bot still runs means every test
   afterwards exercises the previous image. Two live runs were read as "the fix did not work"
   when the process predated the fix. Verify the process, not the build exit code.
+- **`HolderSet::Named` carries a tag name and no members** - see the constraint above. The fix is
+  `mine::in_set`, which resolves the tag through `azalea_registry::tags::blocks`. With it, stone
+  against a diamond pickaxe reports `6t` and holds 12 ticks; before it, every slot reported `150t`
+  and the farm paid 7.8 s per block instead of 0.4 s.
+- **Dig cost is the hold, and the hold is the farm's speed** - `[dig] start ... hold 66` on an oak
+  log is the bare-hand cost: no axe in the inventory, so `hold_any(AXES)` failed silently. The
+  woodcutter now withdraws one axe from the necessities chest when it has none, once per run.
+- **Inventory service** (`src/inventory.rs`) - `hold` is a number-key swap, `move_to` is
+  pickup-then-place, `equip` is pickup-then-place into an armour slot. All three poll the server's
+  menu instead of trusting the click: `holding emerald in slot 3 (put away cobblestone)` and
+  `[equip] diamond_helmet already in Head` are the traces that prove the server agreed.
+- **A job must publish to the task bus** - the first unattended cycle was invisible to `/state`
+  because only `POST /dig` called `task::begin`. The woodcutter now opens a `woodcutter` task with
+  the current spot and running counts, so the viewer shows progress instead of an empty stage.
+- **One trace line per change, not per block** - the tool table printed for all 46 digs and 132
+  blocks of one cycle. It now prints when the choice changes, with the full table behind
+  `MC_TOOL_TRACE=1`.
+- **A server-confirmed placement can miss its window** - one sapling in nine reported "not
+  confirmed by the server" and the spot stayed empty for the rest of the run. `try_plant` retries
+  once after 5 ticks.
+- **LAN viewer** - a page served by `python -m http.server` or opened as `file://` has to call
+  `127.0.0.1:8788`, which on a phone is the phone. `control::serve_lan` now serves the API and
+  `viewer/` on one origin at `0.0.0.0:6767` and prints the detected URL
+  (`viewer on http://192.168.1.100:6767 (LAN)`). Static paths reject empty, dot-leading and
+  backslash components; unknown files are `404`. `MC_LAN=off|<addr>`, `MC_VIEWER=<dir>` and the
+  optional `MC_LAN_TOKEN` cookie gate are documented in `viewer/README.md`.
+
+- **Eating is a use-item, not a block click** - the first `!eat` reported "cooked_beef did not
+  raise hunger (still 0)" with all 64 beef still in the inventory. Standing on the farm the
+  crosshair is always on dirt, and azalea's `start_use_item` sends `ServerboundUseItemOn` for a
+  block hit; the server does not eat through a block interaction. `eat_until` now looks at the
+  sky for one tick, eats, and restores the previous direction. Live: food 0 → 20 in 3 beef.
+- **A spent axe is not a spare** - a diamond axe given with `damage=1550` (11/1561 left) made the
+  woodcutter withdraw a replacement from the necessities chest and cut with that instead
+  (`[tool] oak_log: diamond_axe in slot 2`). Each withdrawal is now checked for remaining uses
+  before the next axe type is tried, because a chest can hold a spent axe of its own.
+  `!tools` prints every carried axe and its uses, which is what made the test readable.
+- **2x2 trunks classify** - 16 `setblock` logs (2x2, four high) produced
+  `!tree 5 96 100052` → `large oak · base 5 97 100052 · 16 logs (4 trunk, 4 high)`, and the four
+  base logs broke with `dug oak_log at ...`. The world was restored to air afterwards.
+- **Deposit fires at 28 slots** - with 31 slots used and oak logs carried, one `test-oak` run
+  ended `5 trees · 14 logs · 5 replanted · 14 deposited · 3 unreachable (stopped)`: the logs went
+  into `1 97 100032`. Test items were `/clear`ed and the inventory went back to 15 slots.
+- **LAN token gate** - with `MC_LAN_TOKEN` set: `/` and `/state` answer `401` with no token,
+  `200` with `?token=...` plus `Set-Cookie: mc=...; Path=/; SameSite=Lax; Max-Age=604800`, `200`
+  with the cookie and `401` on a wrong token. The loopback API on `8788` is unaffected. The user
+  prefers the plain LAN page, so the bot now runs without the gate; the code default has none.
+- **One checkout, two agents** - two sessions were handed the same work order at 23:31. File
+  ownership, the one-build/one-bot rules and the mailbox are in `docs/SESSIONS.md`, and the repo
+  root `AGENTS.md` points there so the next session reads it before its first tool call.
+  `docs/PLAN.md` and all commits stayed with one session; `viewer/**` with the other.

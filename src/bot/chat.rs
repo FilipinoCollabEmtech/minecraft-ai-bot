@@ -10,7 +10,7 @@ use azalea::{
 use eyre::Result;
 
 use super::{State, walk};
-use crate::{control, hands, jobs, legs, sense};
+use crate::{control, hands, inventory, jobs, legs, sense, server, task};
 
 /// Where a command came from, which decides where the answer goes.
 ///
@@ -30,6 +30,9 @@ pub async fn handle(bot: Client, event: Event, _state: State) -> Result<()> {
     match event {
         Event::Spawn => {
             sense::set_online(true);
+            // A reconnect resends the chunks, so anything remembered about block
+            // changes belongs to a world that no longer exists.
+            server::reset();
             // The control API needs a live client; a reconnect produces a new
             // one, so it is re-attached here rather than once at startup.
             control::attach(bot.clone());
@@ -37,10 +40,17 @@ pub async fn handle(bot: Client, event: Event, _state: State) -> Result<()> {
         }
         Event::Chat(packet) => {
             let (sender, content) = packet.split_sender_and_content();
-            if sender.as_deref() == Some(bot.username().as_str()) {
-                return Ok(());
+            let content = content.trim();
+            match sender.as_deref() {
+                // Our own message coming back from the server.
+                Some(name) if name == bot.username() => {}
+                Some(_) => dispatch(&bot, content, Source::Chat).await,
+                // Server feedback: command results, plugin notices, join
+                // banners. Logged but never echoed — repeating the server into
+                // chat is noise, and an auth or protection plugin that cancels
+                // a block break says so here and nowhere else.
+                None => println!("[chat] {content}"),
             }
-            dispatch(&bot, content.trim(), Source::Chat).await;
         }
         Event::Death(_) => say(&bot, Source::Chat, "respawning..."),
         Event::Disconnect(reason) => {
@@ -81,10 +91,66 @@ pub async fn dispatch(bot: &Client, message: &str, source: Source) {
     match command {
         "!ping" => say(bot, source, "pong"),
         "!help" => say(bot, source, 
-            "!stats · !inv · !near · !block <x y z> · !blocks <kind> [r] · !tree <x y z> · !sight <x y z> · !look <x y z> · !walk <n> · !goto <x y z> · !approach <x y z> · !mine <x y z> · !place <x y z> <item> · !jobs · !job <id> · !stop · !debug sense",
+            "!stats · !inv · !hotbar · !tools · !eat · !hold <item> · !equip <item> <slot> · !near · !block <x y z> · !blocks <kind> [r] · !tree <x y z> · !sight <x y z> · !look <x y z> · !walk <n> · !goto <x y z> · !approach <x y z> · !mine <x y z> · !dig <x y z> · !place <x y z> <item> · !cmd <server command> · !jobs · !job <id> · !stop · !debug sense",
         ),
         "!stats" => stats(bot, source),
         "!inv" => inventory(bot, source),
+        "!hotbar" => match inventory::summary(bot) {
+            Ok(line) => say(bot, source, line),
+            Err(error) => say(bot, source, format!("hotbar: {error}")),
+        },
+        "!tools" => match inventory::report(bot, &jobs::woodcutter::AXES) {
+            Ok(line) => say(bot, source, line),
+            Err(error) => say(bot, source, format!("tools: {error}")),
+        },
+        "!eat" => {
+            let bot = bot.clone();
+            tokio::spawn(async move {
+                match inventory::eat_until(&bot, &inventory::FOODS, inventory::EAT_TO).await {
+                    Ok(Some(eaten)) => say(&bot, source, format!("ate {eaten}")),
+                    Ok(None) => say(&bot, source, "hunger is already high enough"),
+                    Err(error) => say(&bot, source, format!("eat: {error}")),
+                }
+            });
+        }
+        "!hold" => {
+            let Some(item) = words.next() else {
+                say(bot, source, "usage: !hold <item>");
+                return;
+            };
+            let bot = bot.clone();
+            let item = item.to_owned();
+            tokio::spawn(async move {
+                match inventory::hold(&bot, &item).await {
+                    Ok(held) => say(&bot, source, match held.displaced {
+                        Some(displaced) => format!(
+                            "holding {} in slot {} (put away {displaced})",
+                            held.item, held.slot
+                        ),
+                        None => format!("holding {} in slot {}", held.item, held.slot),
+                    }),
+                    Err(error) => say(&bot, source, format!("hold failed: {error}")),
+                }
+            });
+        }
+        "!equip" => {
+            let Some(item) = words.next() else {
+                say(bot, source, "usage: !equip <item> <head|chest|legs|feet|offhand>");
+                return;
+            };
+            let Some(slot) = words.next().and_then(inventory::Equip::parse) else {
+                say(bot, source, "usage: !equip <item> <head|chest|legs|feet|offhand>");
+                return;
+            };
+            let bot = bot.clone();
+            let item = item.to_owned();
+            tokio::spawn(async move {
+                match inventory::equip(&bot, &item, slot).await {
+                    Ok(()) => say(&bot, source, format!("equipped {item} ({slot:?})")),
+                    Err(error) => say(&bot, source, format!("equip failed: {error}")),
+                }
+            });
+        }
         "!near" => nearby(bot, source),
         "!look" => {
             let coords: Vec<f64> = words.filter_map(|word| word.parse().ok()).collect();
@@ -193,6 +259,20 @@ pub async fn dispatch(bot: &Client, message: &str, source: Source) {
                 say(bot, source, line);
             }
         }
+        // A server command, for the admin side of running a farm: `/seed` says
+        // whether the bot is op, `/setblock` stages a test, `/tp` rescues a bot
+        // that boxed itself in. The reply arrives as system chat and is logged
+        // with a `[chat]` tag.
+        "!cmd" => {
+            let command: Vec<&str> = words.collect();
+            if command.is_empty() {
+                say(bot, source, "usage: !cmd <server command without the slash>");
+                return;
+            }
+            let command = command.join(" ");
+            println!("[cmd] /{command}");
+            bot.chat(format!("/{command}"));
+        }
         "!mine" => {
             let coords: Vec<f64> = words.filter_map(|word| word.parse().ok()).collect();
             if coords.len() != 3 {
@@ -212,8 +292,83 @@ pub async fn dispatch(bot: &Client, message: &str, source: Source) {
                 }
             });
         }
-        "!approach" => {
+        // Walk to a block and break it. The two halves are one command because
+        // that is the whole interaction a player has with the world: point at a
+        // block, go to it, hit it. The viewer's button is this command.
+        "!dig" => {
             let coords: Vec<f64> = words.filter_map(|word| word.parse().ok()).collect();
+            if coords.len() != 3 {
+                say(bot, source, "usage: !dig <x> <y> <z>");
+                return;
+            }
+            let pos = block_pos(&coords);
+            if task::active() {
+                say(bot, source, "busy with another task; !stop first");
+                return;
+            }
+            let bot = bot.clone();
+            tokio::spawn(async move {
+                task::begin("dig", pos);
+                let outcome = dig_and_break(&bot, pos).await;
+                match outcome {
+                    Ok(id) => {
+                        task::finish(true, format!("server confirmed {pos} -> air"));
+                        say(&bot, source, format!("dug {} at {pos}", id.trim_start_matches("minecraft:")));
+                    }
+                    Err(error) => {
+                        task::finish(false, format!("{error}"));
+                        say(&bot, source, format!("dig failed: {error}"));
+                    }
+                }
+            });
+        }
+        // The hand-built breaker: same block, packets assembled here instead of
+        // by azalea's mining plugin. Each mode answers a different question
+        // about what the server will accept.
+        "!digraw" => {
+            let args: Vec<&str> = words.collect();
+            if args.len() < 4 {
+                say(bot, source, "usage: !digraw <x> <y> <z> <swing|hold|spam|abort> [ticks]");
+                return;
+            }
+            let coords: Vec<f64> = args[..3]
+                .iter()
+                .filter_map(|word| word.parse().ok())
+                .collect();
+            if coords.len() != 3 {
+                say(bot, source, "coordinates must be three numbers");
+                return;
+            }
+            let Some(mode) = hands::mine::RawMode::parse(args[3]) else {
+                say(bot, source, "mode must be swing, hold, spam or abort");
+                return;
+            };
+            let hold: usize = args.get(4).and_then(|word| word.parse().ok()).unwrap_or(120);
+            if task::active() {
+                say(bot, source, "busy with another task; !stop first");
+                return;
+            }
+            let pos = block_pos(&coords);
+            let bot = bot.clone();
+            tokio::spawn(async move {
+                task::begin("digraw", pos);
+                match hands::mine::block_raw(&bot, pos, mode, hold).await {
+                    Ok(mined) => {
+                        task::finish(true, format!("server confirmed {pos} -> air"));
+                        say(&bot, source, format!(
+                            "raw {mode:?} broke {} at {pos}",
+                            mined.id.trim_start_matches("minecraft:")
+                        ));
+                    }
+                    Err(error) => {
+                        task::finish(false, format!("{error}"));
+                        say(&bot, source, format!("raw {mode:?} failed: {error}"));
+                    }
+                }
+            });
+        }
+        "!approach" => {
+            let coords: Vec<f64> = words.by_ref().take(3).filter_map(|word| word.parse().ok()).collect();
             if coords.len() != 3 {
                 say(bot, source, "usage: !approach <x> <y> <z>");
                 return;
@@ -357,6 +512,38 @@ fn sense_debug(bot: &Client, source: Source) {
         perception.sampled_at.elapsed().as_millis(),
         perception.nearby.len()
     ));
+}
+
+/// Walk to a block and break it, in one task.
+///
+/// `approach::to` guarantees reach, not sight — a trunk is routinely buried in
+/// its own canopy — so a hidden block is not a failure here. The block in front
+/// of the ray is cleared first and the target is tried again, twice at most. A
+/// tree is a stack of logs; refusing at the first leaf would leave the bot
+/// standing next to a tree it cannot touch.
+async fn dig_and_break(bot: &Client, pos: BlockPos) -> Result<String, String> {
+    for _ in 0..3 {
+        task::note(task::Stage::Walk, format!("path to {pos}"));
+        hands::approach::to(bot, pos)
+            .await
+            .map_err(|error| format!("cannot reach {pos}: {error}"))?;
+
+        match hands::mine::block(bot, pos).await {
+            Ok(mined) => return Ok(mined.id),
+            Err(hands::mine::MineError::Hidden { blocker, .. }) => {
+                task::note(
+                    task::Stage::Aim,
+                    format!("{pos} is behind {blocker}; clearing it"),
+                );
+                hands::mine::block(bot, blocker)
+                    .await
+                    .map_err(|error| format!("cannot clear {blocker}: {error}"))?;
+            }
+            Err(error) => return Err(format!("{error}")),
+        }
+    }
+
+    Err(format!("{pos} was covered by something that kept growing back"))
 }
 
 /// `!jobs`: every saved job and whether it is the one running.

@@ -11,6 +11,7 @@
 //! | GET    | /state  | –                          | perception + busy + inventory   |
 //! | POST   | /chat   | `{"text": "!stats"}`       | runs a command as if chat sent it|
 //! | POST   | /goto   | `{"x":0.0,"y":64.0,"z":0.0}`| starts a chained trip           |
+//! | POST   | /dig    | `{"x":0,"y":64,"z":0}`     | walk to a block and break it    |
 //! | POST   | /stop   | –                          | cancels movement and the job    |
 //! | GET    | /block  | `?x=&y=&z=`                | id of one block                  |
 //! | GET    | /blocks | `?x=&y=&z=&r=&kind=`       | matching blocks in a cube        |
@@ -70,11 +71,159 @@ pub async fn serve(addr: SocketAddr) -> std::io::Result<()> {
     axum::serve(listener, router()).await
 }
 
+/// Where a phone on the same network opens the viewer.
+pub const DEFAULT_LAN_ADDR: &str = "0.0.0.0:6767";
+
+/// Serve the viewer *and* the API on one origin, so a phone loads the page and
+/// its buttons work without a second host or any cross-origin handling.
+///
+/// The page and the API share a port on purpose. A page served from elsewhere —
+/// `python -m http.server`, `file://` — has to reach `127.0.0.1:8788`, which on
+/// a phone is the phone. One listener, relative URLs, done.
+///
+/// This listener is not loopback, so it is the one place on the machine that a
+/// network neighbour can reach. `MC_LAN_TOKEN` puts a shared secret in front of
+/// it: the first request carries `?token=…`, that sets a cookie, and everything
+/// after that — page, scripts, API — is authorised by the cookie. Unset means no
+/// gate, which is what a trusted LAN wants.
+pub async fn serve_lan(addr: SocketAddr) -> std::io::Result<()> {
+    let token = std::env::var("MC_LAN_TOKEN")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+
+    let mut app = router().fallback(static_file);
+    if let Some(token) = token {
+        app = app.layer(middleware::from_fn(move |request: Request, next: Next| {
+            let token = token.clone();
+            async move { gate(request, next, token).await }
+        }));
+    }
+
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    match lan_ip() {
+        Some(ip) => println!("viewer on http://{ip}:{} (LAN)", addr.port()),
+        None => println!("viewer on http://{addr} (LAN)"),
+    }
+    axum::serve(listener, app).await
+}
+
+/// The address a neighbouring device would use to reach this machine.
+///
+/// A connected UDP socket sends nothing; it only makes the routing table pick
+/// the interface that would carry the traffic, which is the one the phone is on.
+fn lan_ip() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    Some(socket.local_addr().ok()?.ip())
+}
+
+/// One file from the viewer directory, with the extension as content type.
+///
+/// `std::fs` rather than `tokio::fs`: the jaw is the largest file here at about
+/// 600 KB, which is a fraction of a millisecond off the page cache, and pulling
+/// tokio's `fs` feature in would rebuild half the tree for that.
+async fn static_file(uri: axum::http::Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+
+    // A component that starts with a dot covers `..`, and a backslash is a
+    // separator on this platform even inside a URL path.
+    if path.split('/').any(|part| part.is_empty() || part.starts_with('.') || part.contains('\\'))
+    {
+        return not_found();
+    }
+
+    let root = std::env::var("MC_VIEWER").unwrap_or_else(|_| "viewer".to_owned());
+    match fs::read(std::path::Path::new(&root).join(path)) {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, content_type(path)),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => not_found(),
+    }
+}
+
+fn not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        [(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"))],
+        "no such file\n",
+    )
+        .into_response()
+}
+
+fn content_type(path: &str) -> HeaderValue {
+    let ext = match path.rsplit_once('.') {
+        Some((_, ext)) => ext.to_ascii_lowercase(),
+        None => String::new(),
+    };
+    HeaderValue::from_static(match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "png" => "image/png",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "webmanifest" => "application/manifest+json",
+        _ => "application/octet-stream",
+    })
+}
+
+/// Cookie-or-token check for the LAN listener, described on [`serve_lan`].
+async fn gate(request: Request, next: Next, token: String) -> Response {
+    let from_query = query_param(request.uri().query(), "token").as_deref() == Some(token.as_str());
+    let from_cookie = request
+        .headers()
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|raw| cookie_value(raw, "mc").as_deref() == Some(token.as_str()));
+
+    if !from_query && !from_cookie {
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"))],
+            "append ?token=… to the URL, or set MC_LAN_TOKEN= to a value you know\n",
+        )
+            .into_response();
+    }
+
+    let mut response = next.run(request).await;
+    if from_query
+        && let Ok(cookie) = HeaderValue::from_str(&format!("mc={token}; Path=/; SameSite=Lax; Max-Age=604800"))
+    {
+        // A week is long enough that a phone is not re-tokened every visit, and
+        // the gate is about a neighbour, not a lost device.
+        response.headers_mut().insert(header::SET_COOKIE, cookie);
+    }
+    response
+}
+
+fn query_param(query: Option<&str>, key: &str) -> Option<String> {
+    query?.split('&').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        (name == key).then(|| value.to_owned())
+    })
+}
+
+fn cookie_value(raw: &str, name: &str) -> Option<String> {
+    raw.split(';').find_map(|pair| {
+        let (key, value) = pair.trim().split_once('=')?;
+        (key == name).then(|| value.to_owned())
+    })
+}
+
 pub fn router() -> Router {
     Router::new()
         .route("/state", get(state))
         .route("/chat", post(chat_command))
         .route("/goto", post(goto))
+        .route("/dig", post(dig))
         .route("/stop", post(stop))
         .route("/block", get(block))
         .route("/blocks", get(blocks))
@@ -204,7 +353,11 @@ fn unavailable() -> Response {
 
 async fn state() -> Json<Value> {
     let Some(perception) = sense::latest() else {
-        return Json(json!({ "online": false, "busy": legs::is_busy() }));
+        return Json(json!({
+            "online": false,
+            "busy": legs::is_busy(),
+            "task": crate::task::snapshot(),
+        }));
     };
 
     // Gameplay mode and instant-break are the two facts that decide whether the
@@ -250,9 +403,14 @@ async fn state() -> Json<Value> {
         })
         .collect();
 
+    let (slots_used, slots_total) = perception.fullness();
+
     Json(json!({
         "online": true,
         "busy": legs::is_busy(),
+        "job": jobs::running(),
+        "slots": { "used": slots_used, "total": slots_total },
+        "task": crate::task::snapshot(),
         "sense": {
             "hz": sense::rate_hz(),
             "seq": perception.seq,
@@ -318,6 +476,50 @@ async fn goto(Json(body): Json<GotoBody>) -> Response {
         .await;
 
     Json(json!({ "ok": true, "goal": { "x": goal.x, "y": goal.y, "z": goal.z } })).into_response()
+}
+
+#[derive(Deserialize)]
+struct DigBody {
+    x: f64,
+    y: f64,
+    z: f64,
+    /// Which hand-built breaker to use. Absent means the normal dig.
+    #[serde(default)]
+    mode: Option<String>,
+    /// How many ticks to hold before stopping, for the hand-built modes.
+    #[serde(default)]
+    ticks: Option<usize>,
+}
+
+/// Walk to a block and break it.
+///
+/// Returns as soon as the work is queued: the bot runs on its own tick clock,
+/// and a request that blocked for the length of a dig could not drive a progress
+/// display. `GET /state` carries the stage the task is on.
+async fn dig(Json(body): Json<DigBody>) -> Response {
+    let Some(bot) = client() else {
+        return unavailable();
+    };
+    let target = azalea::BlockPos::new(
+        body.x.floor() as i32,
+        body.y.floor() as i32,
+        body.z.floor() as i32,
+    );
+
+    let command = match body.mode.as_deref() {
+        Some(mode) => format!(
+            "!digraw {} {} {} {mode} {}",
+            target.x,
+            target.y,
+            target.z,
+            body.ticks.unwrap_or(120)
+        ),
+        None => format!("!dig {} {} {}", target.x, target.y, target.z),
+    };
+    crate::bot::dispatch(&bot, &command, crate::bot::Source::Api).await;
+
+    Json(json!({ "ok": true, "target": { "x": target.x, "y": target.y, "z": target.z } }))
+        .into_response()
 }
 
 async fn stop() -> Response {

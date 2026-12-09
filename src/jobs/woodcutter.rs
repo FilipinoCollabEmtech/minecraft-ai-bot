@@ -19,11 +19,12 @@ use azalea::{BlockPos, Client, core::direction::Direction};
 
 use crate::{
     hands::{
-        approach, chest, hotbar,
+        approach, chest,
         mine::{self, MineError},
         place,
     },
-    sense,
+    inventory, sense,
+    task::{self, Stage},
 };
 
 use super::JobSpec;
@@ -32,7 +33,11 @@ const SAPLING: &str = "oak_sapling";
 const LOG: &str = "oak_log";
 const LEAF: &str = "oak_leaves";
 /// Axes the bot will hold, best first. A missing axe is slow, not fatal.
-const AXES: [&str; 5] = ["netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe"];
+///
+/// Public because `!tools` asks the same question the job does — which axe does
+/// the inventory have, and how much is left in it. A second hard-coded list in
+/// the chat router would drift.
+pub const AXES: [&str; 5] = ["netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe"];
 /// How far above the dirt a tree can reach. Oak is 7; 24 leaves room for the
 /// odd tall worldgen tree, and costs nothing because the scan is a single world
 /// read.
@@ -65,6 +70,20 @@ const LOAD_WAIT: Duration = Duration::from_secs(15);
 /// Consecutive spot failures that mean something is wrong with the job, not
 /// with one tree.
 const MAX_CONSECUTIVE_ERRORS: u32 = 5;
+/// Placement attempts per spot. The server's confirmation is a block update on
+/// a later tick; one missed window in nine is not a reason to leave the spot
+/// empty for the rest of the run.
+const PLANT_ATTEMPTS: u32 = 2;
+/// Eat below this many hunger points. Regeneration stops below 18 and sprinting
+/// below 6; 15 is low enough not to interrupt a tree and high enough that the
+/// walk between spots still regenerates.
+const EAT_BELOW: u32 = 15;
+/// Headroom a tool must have before it is chosen over another. A diamond axe is
+/// 1561 swings; below this it is a break or two from vanishing mid-log.
+const AXE_USES: i32 = 32;
+/// How many times one run will walk back to the chest for an axe. The chest is
+/// the supply; this only stops a wrong chest from becoming an infinite walk.
+const MAX_AXE_RESTOCKS: u32 = 3;
 
 #[derive(Debug, Default)]
 pub struct Summary {
@@ -118,6 +137,12 @@ pub async fn run(
     let mut idle_rounds = 0u32;
     let mut errors = 0u32;
     let mut next = 0usize;
+    let mut axe_restocks = 0u32;
+
+    // The job is long enough that nobody is reading stdout when it matters.
+    // Publishing to the task bus puts the current spot and the running count on
+    // `GET /state`, where the viewer already looks.
+    task::begin("woodcutter", spots[0]);
 
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -134,11 +159,69 @@ pub async fn run(
             break;
         }
 
+        // A farm that starves stops regenerating and then stops tanking hits it
+        // never had. Eating is cheap, so it happens before the tool check: the
+        // food bar is the one resource that silently runs out mid-tree.
+        match bot.hunger().map(|hunger| hunger.food) {
+            Ok(food) if food < EAT_BELOW => {
+                match inventory::eat_until(bot, &inventory::FOODS, inventory::EAT_TO).await {
+                    Ok(Some(eaten)) => println!("[job] ate {eaten} (food {food})"),
+                    Ok(None) => println!("[job] food {food} and nothing edible in the inventory"),
+                    Err(error) => println!("[job] eat: {error}"),
+                }
+            }
+            _ => {}
+        }
+
         // Better tool in hand is the difference between a 0.35 s and a 3 s log.
-        let _ = hotbar::ensure_any(bot, &AXES).await;
+        // An axe is spent, not owned: pick one with life left, and when every
+        // carried axe is nearly gone fetch a replacement from the necessities
+        // chest. A chest can itself hold a spent axe, so each withdrawal is
+        // checked before the next type is tried; a spent axe still cuts, so a
+        // failed restock is a report, not a reason to mine by hand.
+        if inventory::hold_any_with_uses(bot, &AXES, AXE_USES)
+            .await
+            .is_err()
+        {
+            if axe_restocks < MAX_AXE_RESTOCKS {
+                axe_restocks += 1;
+                if let Some(chest_pos) = job.necessities() {
+                    for axe in AXES {
+                        if inventory::hold_any_with_uses(bot, &AXES, AXE_USES)
+                            .await
+                            .is_ok()
+                        {
+                            break;
+                        }
+                        match chest::take(bot, chest_pos, axe, 1).await {
+                            Ok(0) => continue,
+                            Ok(count) => {
+                                println!("[job] took {count} {axe} from {chest_pos}");
+                            }
+                            Err(error) => {
+                                println!("[job] axe withdraw from {chest_pos}: {error}");
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if inventory::hold_any_with_uses(bot, &AXES, AXE_USES)
+                .await
+                .is_err()
+            {
+                if let Err(error) = inventory::hold_any(bot, &AXES).await {
+                    println!("[job] no axe: {error}");
+                }
+            }
+        }
 
         let spot = spots[next % spots.len()];
         next = next.wrapping_add(1);
+        task::note(
+            Stage::Plan,
+            format!("spot {spot} · {} trees · {} planted", summary.trees, summary.planted),
+        );
 
         match work_spot(bot, job, spot, stop, &mut summary).await {
             Ok(Work::Harvested(logs)) => {
@@ -178,6 +261,13 @@ pub async fn run(
         }
     }
 
+    task::finish(
+        !matches!(summary.reason, "disconnected" | "too many errors"),
+        format!(
+            "{} trees · {} logs · {} planted · {} stored · {}",
+            summary.trees, summary.logs, summary.planted, summary.deposited, summary.reason
+        ),
+    );
     Ok(summary)
 }
 
@@ -420,9 +510,15 @@ async fn harvest(
                     skipped.push(target);
                 }
             }
-            // Out of reach from every tile, or no face visible: nothing to do
-            // from here but say so.
-            Err(MineError::OutOfReach { .. } | MineError::NoSight { .. }) => {
+            // Out of reach from every tile, no face visible, or the server
+            // answered the dig and refused it: nothing to do from here but say
+            // so and move on to the next log.
+            Err(
+                MineError::OutOfReach { .. }
+                | MineError::NoSight { .. }
+                | MineError::Restored { .. }
+                | MineError::Unanswered { .. },
+            ) => {
                 skipped.push(target);
             }
             Err(error) => return Err(format!("{target}: {error}")),
@@ -451,23 +547,35 @@ async fn try_plant(bot: &Client, job: &JobSpec, spot: BlockPos) -> Result<bool, 
         }
     }
 
-    hotbar::ensure(bot, "minecraft:oak_sapling").await?;
+    inventory::hold(bot, "minecraft:oak_sapling").await?;
     // Placement needs the dirt's top face on the crosshair, which is a different
     // requirement from "in reach": walk to a tile that can see it first.
     if let Err(error) = approach::to(bot, spot).await {
         println!("[job] could not get to the planting spot: {error}");
         return Ok(false);
     }
-    match place::on_face(bot, spot, Direction::Up, "minecraft:oak_sapling").await {
-        Ok(placed) => {
-            println!("[job] planted at {}", placed.pos);
-            Ok(true)
-        }
-        Err(error) => {
-            println!("[job] plant failed: {error}");
-            Ok(false)
+
+    // The server's confirmation is a block update, and it occasionally lands
+    // outside the window on a busy tick — one spot in nine on the first live
+    // cycle. One retry costs a fifth of a second and keeps the spot from sitting
+    // empty until someone notices.
+    let mut last = String::new();
+    for attempt in 0..PLANT_ATTEMPTS {
+        match place::on_face(bot, spot, Direction::Up, "minecraft:oak_sapling").await {
+            Ok(placed) => {
+                println!("[job] planted at {}", placed.pos);
+                return Ok(true);
+            }
+            Err(error) => {
+                last = error;
+                if attempt + 1 < PLANT_ATTEMPTS {
+                    bot.wait_ticks(5).await;
+                }
+            }
         }
     }
+    println!("[job] plant failed at {spot}: {last}");
+    Ok(false)
 }
 
 /// True when the dirt block is clear enough for a sapling on top.

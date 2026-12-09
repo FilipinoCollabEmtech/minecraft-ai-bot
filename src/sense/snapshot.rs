@@ -130,14 +130,22 @@ impl Perception {
     }
 
     /// Occupied player inventory slots and the total (36: 27 storage + hotbar).
+    /// Occupied slots and total slots the bot carries.
+    ///
+    /// The count covers everything the inventory line can list: the 36 storage
+    /// and hotbar slots, the four armour slots and the offhand. Counting only
+    /// the 36 made the line disagree with itself — eleven items listed above a
+    /// `10/36`.
     pub fn fullness(&self) -> (usize, usize) {
         let (start, end) = self.player_range;
+        let first = start.saturating_sub(4);
+        let last = end + 1;
         let used = self
             .slots
             .iter()
-            .filter(|slot| (start..=end).contains(&slot.index))
+            .filter(|slot| (first..=last).contains(&slot.index))
             .count();
-        (used, end.saturating_sub(start) + 1)
+        (used, last.saturating_sub(first) + 1)
     }
 
     /// `HP 20.0/20 · food 18/20 · sat 3.2 · -35.5 64.0 61.5`
