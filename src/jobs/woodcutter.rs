@@ -23,7 +23,7 @@ use crate::{
         mine::{self, MineError},
         place,
     },
-    inventory, sense,
+    inventory, legs, sense,
     task::{self, Stage},
 };
 
@@ -78,9 +78,10 @@ const PLANT_ATTEMPTS: u32 = 2;
 /// below 6; 15 is low enough not to interrupt a tree and high enough that the
 /// walk between spots still regenerates.
 const EAT_BELOW: u32 = 15;
-/// Headroom a tool must have before it is chosen over another. A diamond axe is
-/// 1561 swings; below this it is a break or two from vanishing mid-log.
-const AXE_USES: i32 = 32;
+/// Ticks to stand on a drop before deciding the server has not handed it over.
+/// Pickup is checked on the tick the player is close, so eight covers the walk's
+/// final step and the round trip.
+const PICKUP_TICKS: usize = 8;
 /// How many times one run will walk back to the chest for an axe. The chest is
 /// the supply; this only stops a wrong chest from becoming an infinite walk.
 const MAX_AXE_RESTOCKS: u32 = 3;
@@ -88,16 +89,21 @@ const MAX_AXE_RESTOCKS: u32 = 3;
 #[derive(Debug, Default)]
 pub struct Summary {
     pub trees: u32,
+    /// Logs actually picked up, not blocks broken: the number the chest will
+    /// receive is the one worth reporting.
     pub logs: u32,
     pub planted: u32,
     pub deposited: u32,
     pub unreachable: u32,
+    /// Logs broken whose drops were not collected. Tracked separately so a
+    /// partial pickup is visible instead of silently shrinking `logs`.
+    pub dropped: u32,
     pub reason: &'static str,
 }
 
 impl Summary {
     pub fn line(&self) -> String {
-        format!(
+        let mut line = format!(
             "{} trees · {} logs · {} replanted · {} deposited · {} unreachable ({})",
             self.trees,
             self.logs,
@@ -105,12 +111,16 @@ impl Summary {
             self.deposited,
             self.unreachable,
             self.reason
-        )
+        );
+        if self.dropped > 0 {
+            line.push_str(&format!(" · {} not collected", self.dropped));
+        }
+        line
     }
 }
 
 enum Work {
-    Harvested(u32),
+    Harvested { picked: u32, dropped: u32 },
     Planted,
     Idle,
 }
@@ -174,12 +184,13 @@ pub async fn run(
         }
 
         // Better tool in hand is the difference between a 0.35 s and a 3 s log.
-        // An axe is spent, not owned: pick one with life left, and when every
-        // carried axe is nearly gone fetch a replacement from the necessities
-        // chest. A chest can itself hold a spent axe, so each withdrawal is
-        // checked before the next type is tried; a spent axe still cuts, so a
-        // failed restock is a report, not a reason to mine by hand.
-        if inventory::hold_any_with_uses(bot, &AXES, AXE_USES)
+        // An axe is spent, not owned: pick one above the retire line, and when
+        // every carried axe is worn fetch a replacement from the necessities
+        // chest. A chest can itself hold a worn axe, so each withdrawal is
+        // checked before the next type is tried. With no usable axe the job
+        // swings by hand: the owner repairs worn tools, so spending the last
+        // 15% of one is worse than a slower log.
+        if inventory::hold_any_above(bot, &AXES, inventory::TOOL_RETIRE_PERCENT)
             .await
             .is_err()
         {
@@ -187,7 +198,7 @@ pub async fn run(
                 axe_restocks += 1;
                 if let Some(chest_pos) = job.necessities() {
                     for axe in AXES {
-                        if inventory::hold_any_with_uses(bot, &AXES, AXE_USES)
+                        if inventory::hold_any_above(bot, &AXES, inventory::TOOL_RETIRE_PERCENT)
                             .await
                             .is_ok()
                         {
@@ -206,12 +217,16 @@ pub async fn run(
                     }
                 }
             }
-            if inventory::hold_any_with_uses(bot, &AXES, AXE_USES)
+            if inventory::hold_any_above(bot, &AXES, inventory::TOOL_RETIRE_PERCENT)
                 .await
                 .is_err()
             {
-                if let Err(error) = inventory::hold_any(bot, &AXES).await {
-                    println!("[job] no axe: {error}");
+                match hold_bare_hand(bot) {
+                    Ok(()) => println!(
+                        "[job] no axe above {}% left; cutting by hand",
+                        inventory::TOOL_RETIRE_PERCENT
+                    ),
+                    Err(error) => println!("[job] bare hand: {error}"),
                 }
             }
         }
@@ -224,9 +239,13 @@ pub async fn run(
         );
 
         match work_spot(bot, job, spot, stop, &mut summary).await {
-            Ok(Work::Harvested(logs)) => {
+            Ok(Work::Harvested { picked, dropped }) => {
                 summary.trees += 1;
-                summary.logs += logs;
+                summary.logs += picked;
+                summary.dropped += dropped;
+                if dropped > 0 {
+                    println!("[job] {dropped} log drop(s) stayed on the ground");
+                }
                 idle_rounds = 0;
                 errors = 0;
 
@@ -297,10 +316,10 @@ async fn work_spot(
     }
 
     if let Some(tree) = scan_tree(bot, spot) {
-        let (logs, unreachable) = harvest(bot, &tree, stop).await?;
-        summary.unreachable += unreachable;
+        let cut = harvest(bot, &tree, stop).await?;
+        summary.unreachable += cut.unreachable;
 
-        if logs == 0 {
+        if cut.broken == 0 {
             // Nothing came down. Counting that as a harvested tree is how the
             // first live run reported "1 trees · 2 logs" while the bot was
             // disconnected and touching nothing.
@@ -309,7 +328,7 @@ async fn work_spot(
             }
             return Err(format!(
                 "{} log(s) at {} unreachable from any tile",
-                unreachable, tree.base
+                cut.unreachable, tree.base
             ));
         }
 
@@ -323,7 +342,10 @@ async fn work_spot(
                 Err(error) => println!("[job] replant at {spot}: {error}"),
             }
         }
-        return Ok(Work::Harvested(logs));
+        return Ok(Work::Harvested {
+            picked: cut.picked,
+            dropped: cut.broken.saturating_sub(cut.picked),
+        });
     }
 
     if above == format!("minecraft:{SAPLING}") || above == SAPLING {
@@ -437,7 +459,17 @@ fn nearest_log(
     best.map(|(_, pos)| pos)
 }
 
-/// Cut a tree down. Returns logs broken and logs abandoned.
+/// What one tree cost and what it paid.
+struct Cut {
+    /// Logs the server confirmed broken.
+    broken: u32,
+    /// Logs no tile could reach.
+    unreachable: u32,
+    /// Logs actually in the inventory afterwards.
+    picked: u32,
+}
+
+/// Cut a tree down. Returns logs broken, logs abandoned and logs collected.
 ///
 /// Abandoning is not a failure mode to hide: a log that cannot be reached from
 /// any standable tile means the farm needs a step block next to that spot, and
@@ -446,8 +478,10 @@ async fn harvest(
     bot: &Client,
     tree: &Tree,
     stop: &AtomicBool,
-) -> Result<(u32, u32), String> {
+) -> Result<Cut, String> {
+    let before = inventory::count(bot, LOG).unwrap_or(0);
     let mut broken = 0u32;
+    let mut broken_at: Vec<BlockPos> = Vec::new();
     let mut skipped: Vec<BlockPos> = Vec::new();
     let mut attempts = 0u32;
 
@@ -495,7 +529,10 @@ async fn harvest(
         }
 
         match mine::block(bot, target).await {
-            Ok(_) => broken += 1,
+            Ok(_) => {
+                broken += 1;
+                broken_at.push(target);
+            }
             // Someone else got there first; the loop rescans.
             Err(MineError::AlreadyAir(_)) => {}
             // A leaf in front of the trunk is the normal case for a tree whose
@@ -525,7 +562,101 @@ async fn harvest(
         }
     }
 
-    Ok((broken, skipped.len() as u32))
+    // Pickup happens once the tree is down, not between logs: the bot cuts from
+    // up to four and a half blocks away, and an item is only collected within
+    // about one, so drops left where they fell would sit until they despawn.
+    if broken > 0 && !stop.load(Ordering::Relaxed) && sense::online() {
+        println!("[job] tree down, sweeping {broken} drop(s)");
+        collect_drops(bot, &broken_at, broken, before, stop).await;
+    }
+
+    let picked = (inventory::count(bot, LOG).unwrap_or(before) - before).max(0) as u32;
+
+    Ok(Cut {
+        broken,
+        unreachable: skipped.len() as u32,
+        picked,
+    })
+}
+
+/// Walk over the ground under each broken log until the drops are in hand.
+///
+/// The server hands an item over on the tick the player is close enough, so the
+/// wait after each walk matters: pathfounding ends on a tile edge, not in the
+/// centre of the drop. Stops as soon as the inventory shows every log back.
+async fn collect_drops(
+    bot: &Client,
+    drops: &[BlockPos],
+    expected: u32,
+    before: i32,
+    stop: &AtomicBool,
+) {
+    let mut pending = drops.to_vec();
+
+    while !pending.is_empty() {
+        if stop.load(Ordering::Relaxed) || !sense::online() {
+            break;
+        }
+        let gained = inventory::count(bot, LOG).unwrap_or(before) - before;
+        if gained >= expected as i32 {
+            break;
+        }
+
+        let Ok(position) = bot.entity().position() else {
+            break;
+        };
+        let here = BlockPos::from(position);
+        let (index, drop) = pending
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, pos)| chunky(**pos, here))
+            .expect("pending is non-empty");
+        let drop = *drop;
+        let target = pickup_goal(bot, drop);
+        pending.swap_remove(index);
+
+        // Never hand the pathfinder a cell the bot cannot occupy: a bad goal
+        // does not fail fast, it retries until the walk's own timeout.
+        if !sense::standable(bot, target) {
+            println!("[job] no standable ground under {drop}; leaving that drop");
+            continue;
+        }
+
+        task::note(Stage::Walk, format!("pickup near {target}"));
+        match legs::goto_chained(bot, target).await {
+            Ok(_) => bot.wait_ticks(PICKUP_TICKS).await,
+            Err(error) => println!("[job] pickup walk to {target}: {error}"),
+        }
+    }
+}
+
+/// A tile the bot can stand on near where a broken log's drop lands.
+///
+/// Items fall, so the cell the log occupied is usually not where the drop is;
+/// the first standable cell at or below it is where a player would walk.
+fn pickup_goal(bot: &Client, drop: BlockPos) -> BlockPos {
+    let floor = drop.y.saturating_sub(TRUNK_HEIGHT);
+    for y in (floor..=drop.y).rev() {
+        let pos = BlockPos::new(drop.x, y, drop.z);
+        if sense::standable(bot, pos) {
+            return pos;
+        }
+    }
+    drop
+}
+
+/// Put a worn axe away and swing by hand.
+///
+/// The owner repairs axes between runs, so spending the last 15% of one is worse
+/// than a slower log. An empty hotbar slot is a literal fist; any other item
+/// that is not a worn tool mines at hand speed and spends no durability.
+fn hold_bare_hand(bot: &Client) -> Result<(), String> {
+    for (slot, stack) in inventory::hotbar(bot)?.iter().enumerate() {
+        if !inventory::retired(stack) {
+            return inventory::select(bot, slot as u8);
+        }
+    }
+    Err("every hotbar slot holds a worn tool".to_owned())
 }
 
 /// Place a sapling on `spot`, withdrawing from the necessities chest first if
@@ -581,7 +712,9 @@ async fn try_plant(bot: &Client, job: &JobSpec, spot: BlockPos) -> Result<bool, 
 /// True when the dirt block is clear enough for a sapling on top.
 fn can_plant_over(bot: &Client, spot: BlockPos) -> bool {
     let above = block_at(bot, spot.up(1));
-    sense::is_soft(above)
+    // A sapling already in the cell means the spot is replanted; placing a
+    // second one there is a wasted click and a failed-plant line.
+    sense::is_soft(above) && above.trim_start_matches("minecraft:") != SAPLING
 }
 
 fn is_log(id: &str) -> bool {

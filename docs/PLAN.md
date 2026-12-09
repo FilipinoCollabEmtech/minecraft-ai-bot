@@ -1,7 +1,7 @@
 # Minecraft AI Bot — Build Agenda
 
 Living plan. Tick phases as they land; append to the progress log at the bottom.
-Last updated: Phase 7 in progress; eat, durability restock and deposit verified live; LAN token gate tested.
+Last updated: Phase 7 in progress; eat, pickup sweep, 15% axe retirement, deposit and LAN token gate verified live.
 
 ---
 
@@ -366,11 +366,22 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
     food 0 → 20. The first attempt failed because `start_use_item` aimed at a block sends
     `ServerboundUseItemOn`, which the server does not eat through; the head now turns up for the
     use and the previous direction is restored.
-  - **Durability** — `inventory::durability` reads `MaxDamage`/`Damage`; `hold_any_with_uses`
-    refuses an axe with 32 or fewer uses left, and the woodcutter withdraws replacements from
-    `necessities`, judging each withdrawal before trying the next axe type. Live: with only an
-    11/1561 diamond axe carried, the job took 1 from `-3 97 100032` and cut with the fresh one
-    (`[tool] oak_log: diamond_axe in slot 2`). `!tools` prints every carried axe with its uses.
+  - **Durability** — `inventory::durability` reads `MaxDamage`/`Damage`; a tool below
+    `TOOL_RETIRE_PERCENT` (15 %) is marked `retired` and never swung. The woodcutter holds the
+    best axe above the line, withdraws replacements from `necessities` when every carried axe is
+    worn (judging each withdrawal before trying the next axe type), and when that fails selects an
+    empty hotbar slot — or any non-worn item, which mines at hand speed — instead of finishing a
+    repairable axe. The owner repairs axes, so the last 15 % is theirs to keep.
+    Live: with only 11/1561 and 161/1561 axes carried, the job took one from `-3 97 100032`,
+    cut with the fresh 1543/1561 axe, and `!tools` printed both worn stacks as `retired`.
+  - **Pickup** — `harvest` records every log the server confirms broken, then sweeps the drops
+    before returning: nearest first, walking to a standable tile under each drop and waiting eight
+    ticks for the item, stopping early when the inventory count recovers. `Summary.logs` is now
+    items picked up (not blocks broken), and `dropped` says how many stayed on the ground, so a
+    partial pickup is visible instead of silently shrinking the total. Live `test-oak`:
+    `5 trees · 9 logs · 2 replanted · 3 unreachable (stopped) · 2 not collected` with 10 oak logs
+    actually carried; one of the two misses was a branch drop sitting on a leaf canopy with no
+    standable tile under it.
   - **Deposit** — `full_enough` + `chest::store` verified with 31 used slots (see Phase 6).
   - **Telemetry** — `/state` carries `job`, `slots {used,total}` and the running task; the viewer
     HUD reads them (viewer side documented in `viewer/README.md`).
@@ -591,3 +602,23 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   ownership, the one-build/one-bot rules and the mailbox are in `docs/SESSIONS.md`, and the repo
   root `AGENTS.md` points there so the next session reads it before its first tool call.
   `docs/PLAN.md` and all commits stayed with one session; `viewer/**` with the other.
+- **Drops were never picked up** - `harvest` counted a block as a log and moved on; the item sat
+  where it fell because the bot cuts from up to 4.5 blocks and pickup range is about one. The
+  executor now records each confirmed break and sweeps the drops nearest-first after the tree is
+  down, waiting 8 ticks on each tile, and reports `N not collected` separately from `logs`.
+  The first live cycle exposed a real bug in the same sweep: `sense::is_soft` did not list
+  saplings, so `standable` treated the sapling under a floating trunk as a solid floor and aimed
+  the walk one cell above the ground. The pathfinder retried that impossible goal for minutes and
+  `!stop` could not interrupt a single `goto`. Saplings and the other zero-collision plants are
+  now soft, `pickup_goal` is re-checked with `standable` before walking, and a bad goal is skipped
+  with a line instead of a hang.
+- **Axe retirement at 15 %** - the user repairs worn tools, so finishing one is worse than a
+  slower log. `hold_any_above(AXES, TOOL_RETIRE_PERCENT)` replaces the old 32-uses floor; with no
+  usable axe carried the job restocks from `necessities`, and only when that also fails does it
+  hold an empty/non-tool slot and swing by hand. Live: two 161/1561 axes showed `retired` in
+  `!tools`, the job ignored both and withdrew a 1543/1561 axe; the bare-hand branch is code-only
+  until the chest runs out of axes.
+- **`can_plant_over` also had to learn about saplings** - once a sapling counts as soft, a spot
+  that already has one would be planted twice and fail inside `place::on_face`. The check now
+  treats an existing sapling as already replanted; the one `plant failed ... occupied by
+  oak_sapling` line in the live cycle was a stale block read arriving after the check.

@@ -104,7 +104,7 @@ pub fn around(
 /// Blocks that neither carry the bot's weight nor stop a line of sight back
 /// toward them. Anything not listed is treated as solid, which fails toward
 /// "the bot stays on the path" rather than "the bot walks into a wall".
-const SOFT: [&str; 42] = [
+const SOFT: [&str; 57] = [
     "water",
     "lava",
     "bubble_column",
@@ -147,6 +147,25 @@ const SOFT: [&str; 42] = [
     "warped_roots",
     "nether_sprouts",
     "vine",
+    // Saplings and the other zero-collision plants. A sapling is the one that
+    // matters here: the farm stands its crops on dirt, so treating a sapling as
+    // a solid floor aims a walk at the cell above it and the pathfinder can
+    // never stand there.
+    "oak_sapling",
+    "spruce_sapling",
+    "birch_sapling",
+    "jungle_sapling",
+    "acacia_sapling",
+    "dark_oak_sapling",
+    "pale_oak_sapling",
+    "cherry_sapling",
+    "mangrove_propagule",
+    "bamboo_sapling",
+    "azalea",
+    "flowering_azalea",
+    "pink_petals",
+    "torchflower",
+    "pitcher_plant",
 ];
 
 /// True for a block that fills no space and blocks no ray.

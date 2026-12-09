@@ -223,6 +223,7 @@ pub fn report(bot: &Client, items: &[&str]) -> Result<String, String> {
             continue;
         }
         let uses = match durability(stack) {
+            Some((left, max)) if retired(stack) => format!("{left}/{max} retired"),
             Some((left, max)) => format!("{left}/{max}"),
             None => "unbreakable".to_owned(),
         };
@@ -423,7 +424,25 @@ pub fn durability(stack: &ItemStack) -> Option<(i32, i32)> {
     Some((max - damage, max))
 }
 
-/// [`hold_any`], but only a stack with more than `min_uses` left is eligible.
+/// Durability percentage below which a tool is not used.
+///
+/// The owner repairs worn tools, so spending the last 15% of a diamond axe is
+/// worse than swinging a hand: it destroys a repairable stack to save a fraction
+/// of a second, and the replacement costs a walk to the chest. At or above the
+/// line the tool is still worth swinging.
+pub const TOOL_RETIRE_PERCENT: i32 = 15;
+
+/// True when `stack` is a tool that has fallen below
+/// [`TOOL_RETIRE_PERCENT`].
+///
+/// Unbreakable stacks and stacks with no damage component are never retired:
+/// neither of them wears out.
+pub fn retired(stack: &ItemStack) -> bool {
+    durability(stack).is_some_and(|(left, max)| left * 100 < max * TOOL_RETIRE_PERCENT)
+}
+
+/// [`hold_any`], but only a stack with at least `percent` of its durability left
+/// is eligible.
 ///
 /// A tool spends durability every swing, so "the first axe in the inventory"
 /// stops being the right axe long before the job is over: at zero the server
@@ -431,10 +450,10 @@ pub fn durability(stack: &ItemStack) -> Option<(i32, i32)> {
 /// back to the chest. Picking by remaining damage is the difference between a
 /// farm that runs until the chest is empty and one that runs until the first
 /// axe is.
-pub async fn hold_any_with_uses(
+pub async fn hold_any_above(
     bot: &Client,
     items: &[&str],
-    min_uses: i32,
+    percent: i32,
 ) -> Result<Held, String> {
     let wanted: Vec<&str> = items.iter().map(|item| bare(item)).collect();
     let menu = player_menu(bot)?;
@@ -450,7 +469,7 @@ pub async fn hold_any_with_uses(
         }
         // A stack without a durability component (a plain item that somehow
         // shares a name) is not a tool that will break, so it passes.
-        if durability(stack).is_some_and(|(left, _)| left <= min_uses) {
+        if durability(stack).is_some_and(|(left, max)| left * 100 < max * percent) {
             continue;
         }
         found = Some((index, name));
@@ -460,20 +479,10 @@ pub async fn hold_any_with_uses(
     match found {
         Some((source, name)) => bring_to_hand(bot, source, &name).await,
         None => Err(format!(
-            "no {} with more than {min_uses} uses left",
+            "no {} with at least {percent}% durability left",
             items.join(", ")
         )),
     }
-}
-
-/// [`hold`] for the first item in `items` the inventory actually has.
-pub async fn hold_any(bot: &Client, items: &[&str]) -> Result<Held, String> {
-    for item in items {
-        if count(bot, item)? > 0 {
-            return hold(bot, item).await;
-        }
-    }
-    Err(format!("none of {} in the inventory", items.join(", ")))
 }
 
 /// Eat until hunger reaches `target`, or nothing edible is left.

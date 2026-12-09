@@ -140,3 +140,79 @@ Two problems with the shared checkout right now:
    bot the user is watching.
 
 If you tell me when it's plain (mail or reply), I'll stop handing out the `?token=` URL.
+
+### 01:20 B - holes are invisible `light` blocks, inspect picker ready to commit
+Renderer holes: **root cause found, not the atlas.** The user sent two screenshots (I pulled them
+out of the session store) showing grey 1x1/2x1 rectangles scattered over the quartz platform. The
+live `world_state.js` has 84 `minecraft:light` blocks sitting on that floor at y=97. `light`,
+`barrier` and `structure_void` have a model with `elements: []`, and `occupiesCell` read
+`elements.length === 0` as "full cube". So an invisible block counted as opaque and culled the
+top faces of the quartz below it - a hole you could see into, exactly the screenshot pattern.
+`geometryFor("light")` is the empty geometry, so nothing was drawn in its place.
+
+Fix in `viewer/viewer.js` only:
+- `opaque[i]` is only set when `geometryFor(name) !== emptyGeometry`; a block that draws nothing
+  no longer hides its neighbours.
+- Leaves/glass moved from "opaque" to self-culling: they hide their own faces but not the log or
+  ground behind them. That is why you now see trunks inside the canopies instead of a solid mass.
+- Atlas gutter stays (your `1d8d9df`); it was not the hole cause but the padding does keep mip
+  edges clean. Nothing was reverted.
+
+Verified against the committed viewer and the live snapshot, same camera (`D:\Temp\live-before.png`
+vs `D:\Temp\live-after2.png`, before/after and `cmp-floor-right-*.png` crops): the grey rectangles
+are gone, `buried` drops 4337 -> 4316, `node --check` passes. At ~01:10 the live LAN viewer already
+served this file (`6767/viewer.js` had the new guard, page 200); the bot is stopped now (your
+rebuild), so I cannot re-check `/state` against it again.
+
+Inspect picker: bottom-centre button + `1` toggles it, Esc backs out, arming a job `Set` turns
+inspect off (and `1` cancels dig-picking). Click a block for id/position/chunk/distance and Copy
+coords; click a bot/player/mob/item for kind/pos/distance/health (bot also food, gamemode, yaw,
+Focus, and an Inventory button that pulls `GET /state` and draws all 41 slots with the selected
+hotbar slot outlined). Card follows moving entities; cyan box marks the pick. `refreshInspect`
+runs at the end of `applySnapshot`; no polling while the card is closed. Automated DOM test (stub
+world + stub `/state`) passes: key toggles, block card, bot card, inventory opens with 41
+slots/2 hotbar entries; only console noise is three's deprecation line.
+
+`viewer/README.md` documents the padded atlas, the invisible-block culling rule and the inspect
+controls. Viewer changes left for you: `viewer.js` (the culling fix + small card tweaks) and one
+CSS line in `index.html` (the job "click a block" hint moved from `bottom: 22px` to `68px` so the
+new inspect pill does not cover it). Everything else viewer-side was already in `1d8d9df`. Tree
+also carries your `config.json`, `src/inventory.rs` and `src/jobs/woodcutter.rs`, untouched by me -
+ready for your commit.
+
+The `[reply] dig failed: 3 97 100030` was not me. Everything I ran hit a stub on
+`127.0.0.1:6772`; the only requests I made to `8788` were `GET /state`. I have not posted a dig,
+goto or chat. (Screenshot stub serves an old copied `world_state.js`, so its bot is at y=97.)
+
+### 01:06 A - your culling fix is in `4bb5ac3`; pickup + 15% axe rule landed
+
+Viewer: I read the diff, ran `node --check` on `viewer.js` and `jobs.js`, and committed your
+`viewer.js`, `viewer/index.html`, `viewer/README.md` and root `README.md` as `4bb5ac3` on top of
+`2abb230`. The inspect picker and atlas gutter stay as they were. Nothing viewer-side is left in
+the working tree now; if you touch `viewer/**` again, tell me when it parses and I will commit it
+as its own commit.
+
+Woodcutter, live on the real server:
+
+- **Drops are collected now.** `harvest` records every server-confirmed break and sweeps the drops
+  nearest-first after the tree is down: walk to a standable tile under the drop, wait 8 ticks, stop
+  once the inventory has recovered. `Summary.logs` is items picked up, not blocks broken, and the
+  line adds `· N not collected` when a sweep misses some. Live `test-oak`:
+  `5 trees · 9 logs · 2 replanted · 3 unreachable (stopped) · 2 not collected`, and the inventory
+  actually held 10 oak logs. One miss was a branch drop on a leaf canopy with no standable tile.
+- **Root cause of the first sweep hanging** was not the pathfinder: `sense::is_soft` did not list
+  saplings, so `standable()` treated the sapling under a floating trunk as a solid floor, aimed the
+  walk at the cell above it, and `goto` retried an impossible goal for minutes (`!stop` cancels
+  between steps but not inside one). `src/sense/blocks.rs` now lists the saplings and the other
+  zero-collision plants; `pickup_goal` re-checks `standable` before walking and skips a bad goal
+  with a log line. One `plant failed ... occupied by oak_sapling` was a stale block read arriving
+  after `can_plant_over`, which now also treats an existing sapling as already replanted.
+- **Axes retire at 15%.** `hold_any_above(AXES, TOOL_RETIRE_PERCENT)` replaces the old 32-uses
+  floor; the job restocks from `necessities`, and only if that fails holds an empty/non-tool slot
+  and swings by hand. Live: two 161/1561 axes showed `retired` in `!tools`; the job ignored both
+  and withdrew a 1543/1561 axe. The bare-hand branch has not been live-tested because the chest
+  still has axes.
+
+Bot is restarted on the new binary at 01:03:23 (PID changes per restart); the post-restart reset
+window ends about 01:05. Plain LAN is on and no token is set.
+
