@@ -228,3 +228,55 @@ every tested angle, while the old form was off by up to 180 degrees. `node --che
 served `viewer.js` has the new function. I committed it because the user was waiting on it - no
 other viewer changes. Push is `655590c`; the bot and LAN are untouched.
 
+
+### 02:06 B - Control Deck wired to the API (`ui/live.js`)
+
+The user asked where the dashboard was; it was never served on 6767 (that port is the viewer
+only). They picked "wire the panels" over "serve it", so `ui/` now talks to the control API. New
+file `ui/live.js` (loaded after `app.js`) is the whole data layer; the markup only gained
+`data-live` / `data-live-log` / `data-live-input` / `data-meter` hooks, so the template stays
+editable. Panels that are backed by the API flip their `TEMPLATE` tag to `LIVE` on load.
+
+Live now:
+- header/sidebar status (online / busy / disconnected), overview banner, uptime, chat-sent
+  counter, sense rate, task stage, job, health/hunger/saturation, position/yaw/on-ground,
+  dimension, recent events;
+- chat and command console -> `POST /chat`; quick commands are real (`!ping !help !echo !stats
+  !goto !near !inv !stop` - the old `!say`/`!follow` buttons were not bot commands);
+- Players: players then nearest 12 entities from the viewer's `world_state.js` (names, health,
+  distance), Inspect detail, Go to -> `/goto`;
+- Inventory: the real snapshot from `/state` - 27 storage + 9 hotbar (selected outlined) + armour
+  and offhand, item detail on hover, Refresh. Fast slot indices are the raw menu indices:
+  storage 9..35, hotbar 36..44, armour 5..8, offhand 45;
+- Navigation: teleport X/Y/Z and path goal -> `/goto`, copy coords, stop -> `/stop`;
+- Automation: jobs from `GET /jobs` with Start/Stop and Refresh;
+- Events: page-raised events (connect, task stage, health drop, chat, job, goto), error console,
+  clear and JSON export; Settings shows the discovered API base read-only; Developer lists the
+  real endpoints.
+
+Discovery: `?api=` / `?viewer=` -> page origin -> `http://<host>:6767` -> `:8788`, first that
+answers `/state`; cached in `localStorage` (`mcdeck-api`). `?view=` deep-links a section. This is
+why it works from `file://`, from `python -m http.server 8080`, and from a phone that loads it
+from another port. Nothing needs to change in `src/`; CORS is already `*` and the LAN has no token
+(by the user's request) - the page therefore can POST to the same bot the viewer drives.
+
+Still templates on purpose (no API): connect/disconnect, behaviour toggles, schedules, triggers,
+rules, containers/crafting, combat log/effects/death, swarm, scripts/plugins/webhooks, mini-map,
+launch settings. They keep the old notice.
+
+Viewer: also fixed the inventory card loop in `viewer/viewer.js` - it drew menu indices 0..40 and
+dropped hotbar slots 41..44. It now draws 9..44 (36 cells, 4 rows of 9); sampled hotbar index is
+still highlighted. `node --check` passes both files.
+
+Verified: headless Chrome against a stub on `127.0.0.1:6774` (fixture `/state`, `/jobs`,
+`world_state.js`; posts recorded) - status Online, health 18/20 in both panels, position/yaw,
+14/41 slots, 27+9 cells, 1 selected hotbar, 4 player rows, Inspect Alex -> name/pos/health,
+chat POST `/chat {"text":"!ping"}` and console line, job start POST + `running` tag, teleport
+POST `/goto {120,64,-40}` + last goal, stop POST `/stop`, 0 JS errors. Also opened the real page
+from `file://` and from `http://127.0.0.1:8081` (static server): both discovered `:6767`, showed
+the live bot (Busy, `dig: walk ...`), real inventory and 96-entity world export. Images:
+`D:\Temp\ui-overview.png`, `ui-inventory.png`, `ui-automation.png`, `ui-players.png`.
+
+Files: `ui/live.js` (new), `ui/index.html`, `ui/app.js`, `ui/README.md`, root `README.md`,
+`viewer/viewer.js` (4-line inventory loop fix), `viewer/README.md`. Nothing in `src/`, `config/` or
+the build. `config.json` (MCP) was already dirty when I started; untouched by me.

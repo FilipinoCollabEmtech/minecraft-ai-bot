@@ -16,6 +16,10 @@ Azalea-based Minecraft 26.3 bot that joins `stem.acore.qzz.io:25565` with an off
 
 The bot prints a LAN URL on startup (`viewer on http://192.168.1.100:6767 (LAN)`); open it from this machine or a phone on the same network. `viewer\index.html` still opens directly for offline viewing. It renders a 5×5 chunk area around the bot with Minecraft textures and block models adapted from prismarine-viewer, plus a cyan bot model with a facing arrow and chunk boundary boxes. Drag to look, WASD to fly, Space/Shift for vertical movement, scroll for speed; cutaway, texture, and first-person toggles are in the toolbar. Press `1` (or the bottom-centre Inspect button) to click bots, players, mobs, items or blocks and see their details; the bot's card also opens its inventory. See `viewer\README.md` for details.
 
+## Control Deck
+
+`ui\index.html` is the operator dashboard: header status, vitals, position, inventory, nearby players and mobs, woodcutter jobs with Start/Stop, chat/command console, teleport, and an event log. Open it directly or serve the folder (`python -m http.server 8080 --directory ui`); the page probes the control API on `:6767`/`:8788` and remembers it. It is not served on the viewer port. Panels that still say `TEMPLATE` are not backed by an API yet. See `ui\README.md`.
+
 ## Project layout
 
 ```
@@ -26,7 +30,7 @@ src/
 └─ telemetry/           chunk exporter for the World Viewer
 config/                 jobs.json written by the viewer job builder (Phase 4)
 docs/PLAN.md            the build agenda: phases, API notes, config contract
-ui/                     dashboard templates
+ui/                     live Control Deck dashboard (templates + live.js)
 viewer/                 standalone 3D world viewer
 ```
 

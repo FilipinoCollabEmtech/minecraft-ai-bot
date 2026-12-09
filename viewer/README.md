@@ -92,9 +92,11 @@ the world — the bot, another player, a mob, a dropped item, or a block — and
 shows its kind, position, distance and, for living things, health. The card follows a
 moving entity and a cyan box marks the selection. Blocks get a **Copy coords** button.
 
-Selecting the bot adds an **Inventory** button that opens the bot's 41 slots from
-`GET /state` (with a refresh button), and outlines the selected hotbar slot. Nothing polls
-while the inventory is closed.
+Selecting the bot adds an **Inventory** button that opens the bot's 36 player slots from
+`GET /state` (27 storage, then the 9 hotbar slots, with the selected one outlined), plus a
+refresh button. Slot numbers are the raw menu indices the click protocol uses: storage is
+`9..35`, the hotbar `36..44`, armour `5..8` and offhand `45` (the last five are exported but
+not drawn). Nothing polls while the inventory is closed.
 
 Inspect mode and the job builder both own the click: arming a job **Set** button turns inspect
 off, and while inspect is on a click inspects instead of filling a field. **Esc** backs out of

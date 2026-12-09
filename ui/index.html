@@ -11,7 +11,7 @@
   <header class="topbar">
     <div class="brand">
       <div class="brand-mark">▦</div>
-      <div><strong>Minecraft AI</strong><small>Control Deck · template build</small></div>
+      <div><strong>Minecraft AI</strong><small>Control Deck · live</small></div>
     </div>
     <div class="topbar-meta">
       <span class="pill" id="global-status"><i class="dot off"></i><span>Disconnected</span></span>
@@ -44,7 +44,7 @@
     <div class="sidebar-foot">
       <div class="foot-line"><i class="dot off"></i><span>Bot core: idle</span></div>
       <div class="foot-line"><span>Azalea main · MC 26.3</span></div>
-      <div class="foot-line"><span>UI shell v0.1</span></div>
+      <div class="foot-line"><span>UI shell v0.2</span></div>
     </div>
   </aside>
 
@@ -52,7 +52,7 @@
     <div class="view-head">
       <div>
         <h1 id="view-title">Overview</h1>
-        <p id="view-subtitle">Everything at a glance. Panels are templates — no feature logic is connected yet.</p>
+        <p id="view-subtitle">Live from the control API: connection, vitals, position and recent events.</p>
       </div>
       <div class="head-actions">
         <button class="btn ghost" data-action="add-panel">+ Add panel</button>
@@ -64,21 +64,23 @@
     <!-- OVERVIEW -->
     <section class="view active" id="view-overview">
       <div class="grid grid-4">
-        <article class="stat-card"><span class="stat-label">Session uptime</span><strong>00:00:00</strong><small>Since last connect</small></article>
-        <article class="stat-card"><span class="stat-label">Messages</span><strong>0</strong><small>Sent / received</small></article>
-        <article class="stat-card"><span class="stat-label">Game ticks</span><strong>0 /s</strong><small>20 TPS target</small></article>
-        <article class="stat-card"><span class="stat-label">Memory</span><strong>0 MB</strong><small>Process RSS</small></article>
+        <article class="stat-card"><span class="stat-label">Session uptime</span><strong data-live="uptime">—</strong><small>Since this page connected</small></article>
+        <article class="stat-card"><span class="stat-label">Chat sent</span><strong data-live="messages">0</strong><small>From this dashboard</small></article>
+        <article class="stat-card"><span class="stat-label">Sense rate</span><strong data-live="sense">—</strong><small>Snapshots per second</small></article>
+        <article class="stat-card"><span class="stat-label">Memory</span><strong data-live="memory">—</strong><small>Not exported by the API</small></article>
       </div>
 
       <div class="grid grid-2">
         <article class="panel" data-panel>
           <header class="panel-head"><div><h3>Connection</h3><p>Server link and login state</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
-            <div class="state-banner"><i class="dot off"></i><div><strong>Disconnected</strong><span>Not joined to a world</span></div></div>
-            <div class="kv"><span>Server</span><span class="mono">stem.acore.qzz.io:25565</span></div>
+            <div class="state-banner" data-live="banner"><i class="dot off"></i><div><strong>Disconnected</strong><span>Waiting for the control API</span></div></div>
+            <div class="kv"><span>Server</span><span class="mono" data-live="server">stem.acore.qzz.io:25565</span></div>
             <div class="kv"><span>Version</span><span class="mono">Paper 26.3 · protocol 777</span></div>
-            <div class="kv"><span>Account</span><span class="mono">JaxBot · offline</span></div>
-            <div class="kv"><span>Latency</span><span class="mono">— ms</span></div>
+            <div class="kv"><span>Account</span><span class="mono" data-live="account">—</span></div>
+            <div class="kv"><span>Latency</span><span class="mono" data-live="latency">— ms</span></div>
+            <div class="kv"><span>Task</span><span class="mono" data-live="task">—</span></div>
+            <div class="kv"><span>Job</span><span class="mono" data-live="job">—</span></div>
             <div class="kv"><span>MOTD</span><span class="mono">A Minecraft Server</span></div>
             <div class="row gap wrap">
               <button class="btn primary" data-action="connect">Connect</button>
@@ -97,10 +99,10 @@
               <button class="action" data-action="respawn"><span>↺</span>Respawn</button>
               <button class="action" data-action="jump"><span>↑</span>Jump once</button>
               <button class="action" data-action="look"><span>◉</span>Look at</button>
-              <button class="action" data-action="chat-test"><span>✉</span>Send test chat</button>
+              <button class="action" data-action="chat-test"><span>✉</span>Ping bot</button>
               <button class="action" data-action="stop-path"><span>■</span>Stop path</button>
               <button class="action" data-action="reload"><span>⟳</span>Reload plugins</button>
-              <button class="action danger" data-action="panic"><span>⚠</span>Panic stop</button>
+              <button class="action danger" data-action="panic"><span>⚠</span>Stop all</button>
             </div>
           </div>
         </article>
@@ -108,22 +110,22 @@
 
       <div class="grid grid-3">
         <article class="panel" data-panel>
-          <header class="panel-head"><div><h3>Vitals</h3><p>Health, hunger and experience</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <header class="panel-head"><div><h3>Vitals</h3><p>Health, hunger, saturation and sense rate</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
-            <div class="meter"><label>Health <span>20 / 20</span></label><div class="bar"><i class="fill health" style="width:100%"></i></div></div>
-            <div class="meter"><label>Hunger <span>20 / 20</span></label><div class="bar"><i class="fill hunger" style="width:100%"></i></div></div>
-            <div class="meter"><label>Armor <span>0 / 20</span></label><div class="bar"><i class="fill armor" style="width:0%"></i></div></div>
-            <div class="meter"><label>XP level <span>0</span></label><div class="bar"><i class="fill xp" style="width:0%"></i></div></div>
+            <div class="meter" data-meter="health"><label>Health <span>—</span></label><div class="bar"><i class="fill health" style="width:0%"></i></div></div>
+            <div class="meter" data-meter="food"><label>Hunger <span>—</span></label><div class="bar"><i class="fill hunger" style="width:0%"></i></div></div>
+            <div class="meter" data-meter="armor"><label>Armor <span>—</span></label><div class="bar"><i class="fill armor" style="width:0%"></i></div></div>
+            <div class="meter" data-meter="sense"><label>Sense rate <span>—</span></label><div class="bar"><i class="fill xp" style="width:0%"></i></div></div>
           </div>
         </article>
         <article class="panel" data-panel>
           <header class="panel-head"><div><h3>Position</h3><p>Last known coordinates</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
-            <div class="coord-grid"><div><span>X</span><strong class="mono">0.00</strong></div><div><span>Y</span><strong class="mono">64.00</strong></div><div><span>Z</span><strong class="mono">0.00</strong></div></div>
-            <div class="kv"><span>Dimension</span><span class="mono">overworld</span></div>
+            <div class="coord-grid"><div><span>X</span><strong class="mono" data-live="pos-x">—</strong></div><div><span>Y</span><strong class="mono" data-live="pos-y">—</strong></div><div><span>Z</span><strong class="mono" data-live="pos-z">—</strong></div></div>
+            <div class="kv"><span>Dimension</span><span class="mono" data-live="dimension">—</span></div>
             <div class="kv"><span>Biome</span><span class="mono">—</span></div>
-            <div class="kv"><span>Yaw / Pitch</span><span class="mono">0.0 / 0.0</span></div>
-            <div class="kv"><span>On ground</span><span class="mono">false</span></div>
+            <div class="kv"><span>Yaw / Pitch</span><span class="mono" data-live="yawpitch">—</span></div>
+            <div class="kv"><span>On ground</span><span class="mono" data-live="onground">—</span></div>
           </div>
         </article>
         <article class="panel" data-panel>
@@ -138,10 +140,8 @@
       <article class="panel" data-panel>
         <header class="panel-head"><div><h3>Recent activity</h3><p>Latest events across all panels</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
         <div class="panel-body">
-          <div class="log-list">
-            <div class="log-row"><time>--:--:--</time><span class="log-level info">INFO</span><span>Bot process started</span></div>
-            <div class="log-row"><time>--:--:--</time><span class="log-level warn">WARN</span><span>UI panels are templates — no backend connected</span></div>
-            <div class="log-row"><time>--:--:--</time><span class="log-level info">INFO</span><span>Default target: stem.acore.qzz.io:25565</span></div>
+          <div class="log-list" data-live-log="recent">
+            <div class="log-row muted"><time>--:--:--</time><span class="log-level muted">—</span><span>waiting for events</span></div>
           </div>
         </div>
       </article>
@@ -155,12 +155,10 @@
           <div class="panel-body">
             <div class="filters"><button class="chip active" data-action="filter">All</button><button class="chip" data-action="filter">Chat</button><button class="chip" data-action="filter">Whisper</button><button class="chip" data-action="filter">System</button><button class="chip" data-action="filter">Commands</button></div>
             <div class="search"><input type="search" placeholder="Search chat…" aria-label="Search chat"></div>
-            <div class="chat-log">
-              <div class="chat-line"><span class="mono">[--:--]</span> <b>System</b> Connected to server</div>
-              <div class="chat-line"><span class="mono">[--:--]</span> <b>JaxBot</b> online. try !help</div>
-              <div class="chat-line muted">No live messages — chat relay is not connected.</div>
+            <div class="chat-log" data-live-log="chat">
+              <div class="chat-line muted">Connecting to the control API…</div>
             </div>
-            <div class="composer"><input type="text" placeholder="Type a message or command…" aria-label="Chat message"><button class="btn primary" data-action="send-chat">Send</button></div>
+            <div class="composer"><input type="text" data-live-input="chat" placeholder="Chat, or a !command…" aria-label="Chat message"><button class="btn primary" data-action="send-chat">Send</button></div>
           </div>
         </article>
 
@@ -168,9 +166,9 @@
           <article class="panel" data-panel>
             <header class="panel-head"><div><h3>Command console</h3><p>Direct command entry with history</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
             <div class="panel-body">
-              <div class="console"><div class="console-out">&gt; ready (template)</div><div class="console-out muted">Commands will appear here once wired.</div></div>
-              <div class="composer"><span class="prompt">&gt;</span><input type="text" placeholder="!ping" aria-label="Command"><button class="btn" data-action="run-command">Run</button></div>
-              <div class="row gap wrap"><span class="tag">History</span><button class="chip" data-action="history">!help</button><button class="chip" data-action="history">!echo hi</button><button class="chip" data-action="history">!ping</button></div>
+              <div class="console" data-live-log="console"><div class="console-out">&gt; ready</div></div>
+              <div class="composer"><span class="prompt">&gt;</span><input type="text" data-live-input="command" placeholder="!ping" aria-label="Command"><button class="btn" data-action="run-command">Run</button></div>
+              <div class="row gap wrap"><span class="tag">History</span><button class="chip" data-action="history">!help</button><button class="chip" data-action="history">!stats</button><button class="chip" data-action="history">!near</button></div>
             </div>
           </article>
           <article class="panel" data-panel>
@@ -180,10 +178,10 @@
                 <button class="action" data-action="cmd-ping">!ping</button>
                 <button class="action" data-action="cmd-help">!help</button>
                 <button class="action" data-action="cmd-echo">!echo</button>
-                <button class="action" data-action="cmd-say">!say</button>
+                <button class="action" data-action="cmd-stats">!stats</button>
                 <button class="action" data-action="cmd-goto">!goto</button>
-                <button class="action" data-action="cmd-follow">!follow</button>
-                <button class="action" data-action="cmd-inventory">!inventory</button>
+                <button class="action" data-action="cmd-near">!near</button>
+                <button class="action" data-action="cmd-inv">!inv</button>
                 <button class="action" data-action="cmd-stop">!stop</button>
               </div>
             </div>
@@ -208,13 +206,11 @@
     <section class="view" id="view-players">
       <div class="grid grid-2">
         <article class="panel" data-panel>
-          <header class="panel-head"><div><h3>Player list</h3><p>Tab list with session details</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <header class="panel-head"><div><h3>Player list</h3><p>Players and nearby entities</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
-            <div class="search"><input type="search" placeholder="Find player…" aria-label="Find player"></div>
-            <div class="table-wrap"><table><thead><tr><th>Player</th><th>Ping</th><th>Gamemode</th><th>State</th><th></th></tr></thead><tbody>
-              <tr><td class="mono">ExamplePlayer</td><td>24 ms</td><td>Survival</td><td><span class="tag ok">Online</span></td><td><button class="link" data-action="inspect">Inspect</button></td></tr>
-              <tr><td class="mono">JaxBot</td><td>—</td><td>Survival</td><td><span class="tag">Idle</span></td><td><button class="link" data-action="inspect">Inspect</button></td></tr>
-              <tr class="muted"><td colspan="5">No live tab list — player tracking not connected.</td></tr>
+            <div class="search"><input type="search" placeholder="Find player or mob…" aria-label="Find player"></div>
+            <div class="table-wrap"><table><thead><tr><th>Player</th><th>Health</th><th>Distance</th><th>State</th><th></th></tr></thead><tbody data-live="players">
+              <tr class="muted"><td colspan="5">Waiting for the viewer export…</td></tr>
             </tbody></table></div>
           </div>
         </article>
@@ -222,11 +218,11 @@
           <article class="panel" data-panel>
             <header class="panel-head"><div><h3>Player detail</h3><p>Selected player inspector</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
             <div class="panel-body">
-              <div class="player-card"><div class="avatar">◕</div><div><strong class="mono">No player selected</strong><small>Click Inspect in the player list</small></div></div>
-              <div class="kv"><span>UUID</span><span class="mono">—</span></div>
-              <div class="kv"><span>Position</span><span class="mono">—</span></div>
-              <div class="kv"><span>Health</span><span class="mono">—</span></div>
-              <div class="kv"><span>Distance</span><span class="mono">—</span></div>
+              <div class="player-card"><div class="avatar">◕</div><div><strong class="mono" data-live="player-name">No player selected</strong><small data-live="player-sub">Click Inspect in the player list</small></div></div>
+              <div class="kv"><span>Kind</span><span class="mono" data-live="entity-kind">—</span></div>
+              <div class="kv"><span>Position</span><span class="mono" data-live="entity-pos">—</span></div>
+              <div class="kv"><span>Health</span><span class="mono" data-live="entity-health">—</span></div>
+              <div class="kv"><span>Distance</span><span class="mono" data-live="entity-distance">—</span></div>
               <div class="row gap wrap"><button class="btn small" data-action="follow">Follow</button><button class="btn small ghost" data-action="goto-player">Go to</button><button class="btn small ghost" data-action="whisper">Whisper</button></div>
             </div>
           </article>
@@ -251,14 +247,14 @@
     <section class="view" id="view-inventory">
       <div class="grid grid-2">
         <article class="panel" data-panel>
-          <header class="panel-head"><div><h3>Inventory</h3><p>36 slots + equipment preview</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
+          <header class="panel-head"><div><h3>Inventory</h3><p data-live="inv-summary">36 slots + equipment · live from /state</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
             <div class="equip-row">
-              <div class="slot small" title="Helmet"></div>
-              <div class="slot small" title="Chestplate"></div>
-              <div class="slot small" title="Leggings"></div>
-              <div class="slot small" title="Boots"></div>
-              <div class="slot small" title="Offhand"></div>
+              <div class="slot small" data-equip="5" title="Helmet"></div>
+              <div class="slot small" data-equip="6" title="Chestplate"></div>
+              <div class="slot small" data-equip="7" title="Leggings"></div>
+              <div class="slot small" data-equip="8" title="Boots"></div>
+              <div class="slot small" data-equip="45" title="Offhand"></div>
             </div>
             <div class="slot-grid" id="inventory-grid"></div>
             <div class="slot-grid hotbar" id="hotbar-grid"></div>
@@ -269,11 +265,11 @@
           <article class="panel" data-panel>
             <header class="panel-head"><div><h3>Item detail</h3><p>Hovered slot inspector</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
             <div class="panel-body">
-              <div class="empty">Hover a slot to inspect an item.</div>
-              <div class="kv"><span>Item</span><span class="mono">—</span></div>
-              <div class="kv"><span>Count</span><span class="mono">—</span></div>
-              <div class="kv"><span>Durability</span><span class="mono">—</span></div>
-              <div class="kv"><span>NBT</span><span class="mono">—</span></div>
+              <div class="empty" data-live="item-note">Hover or click a slot to inspect an item.</div>
+              <div class="kv"><span>Item</span><span class="mono" data-live="item-name">—</span></div>
+              <div class="kv"><span>Count</span><span class="mono" data-live="item-count">—</span></div>
+              <div class="kv"><span>Durability</span><span class="mono" data-live="item-durability">—</span></div>
+              <div class="kv"><span>NBT</span><span class="mono" data-live="item-nbt">—</span></div>
             </div>
           </article>
           <article class="panel" data-panel>
@@ -306,9 +302,9 @@
         <article class="panel" data-panel>
           <header class="panel-head"><div><h3>Coordinates &amp; teleport</h3><p>Jump to exact position</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
-            <div class="coord-inputs"><label class="field"><span>X</span><input value="0" aria-label="X coordinate"></label><label class="field"><span>Y</span><input value="64" aria-label="Y coordinate"></label><label class="field"><span>Z</span><input value="0" aria-label="Z coordinate"></label></div>
+            <div class="coord-inputs"><label class="field"><span>X</span><input data-live-input="goto-x" value="0" aria-label="X coordinate"></label><label class="field"><span>Y</span><input data-live-input="goto-y" value="64" aria-label="Y coordinate"></label><label class="field"><span>Z</span><input data-live-input="goto-z" value="0" aria-label="Z coordinate"></label></div>
             <div class="row gap wrap"><button class="btn small" data-action="teleport">Teleport</button><button class="btn small ghost" data-action="copy-coords">Copy current</button><button class="btn small ghost" data-action="set-home">Set home</button></div>
-            <div class="kv"><span>Last goal</span><span class="mono">—</span></div>
+            <div class="kv"><span>Last goal</span><span class="mono" data-live="last-goal">—</span></div>
           </div>
         </article>
       </div>
@@ -316,7 +312,7 @@
         <article class="panel" data-panel>
           <header class="panel-head"><div><h3>Pathfinder</h3><p>Goal, progress and options</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
-            <label class="field"><span>Goal (x,y,z or player)</span><input placeholder="e.g. 120,64,-40" aria-label="Path goal"></label>
+            <label class="field"><span>Goal (x,y,z)</span><input data-live-input="path-goal" placeholder="e.g. 120,64,-40" aria-label="Path goal"></label>
             <div class="meter"><label>Progress <span>0%</span></label><div class="bar"><i class="fill path" style="width:0%"></i></div></div>
             <div class="switch-row"><span>Sprint</span><button class="switch on" data-action="toggle" aria-label="Toggle path sprint"></button></div>
             <div class="switch-row"><span>Allow mining</span><button class="switch" data-action="toggle" aria-label="Toggle allow mining"></button></div>
@@ -335,9 +331,9 @@
         <article class="panel" data-panel>
           <header class="panel-head"><div><h3>World state</h3><p>Chunks, dimension and time</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
-            <div class="kv"><span>World</span><span class="mono">—</span></div>
-            <div class="kv"><span>Dimension</span><span class="mono">overworld</span></div>
-            <div class="kv"><span>Loaded chunks</span><span class="mono">0</span></div>
+            <div class="kv"><span>World</span><span class="mono" data-live="world">—</span></div>
+            <div class="kv"><span>Dimension</span><span class="mono" data-live="dimension2">—</span></div>
+            <div class="kv"><span>Loaded chunks</span><span class="mono" data-live="chunks">—</span></div>
             <div class="kv"><span>World time</span><span class="mono">—</span></div>
             <div class="kv"><span>Weather</span><span class="mono">clear</span></div>
             <div class="kv"><span>Seed</span><span class="mono">—</span></div>
@@ -377,6 +373,10 @@
         </div>
       </div>
       <article class="panel" data-panel>
+        <header class="panel-head"><div><h3>Woodcutter jobs</h3><p>config\jobs.json — live from GET /jobs</p></div><div class="panel-actions"><span class="tag ok">LIVE</span><button class="btn ghost small" data-action="refresh-jobs">Refresh</button><button class="icon-btn" data-action="collapse">–</button></div></header>
+        <div class="panel-body"><div class="live-jobs" data-live="jobs"><div class="empty">Loading jobs…</div></div></div>
+      </article>
+      <article class="panel" data-panel>
         <header class="panel-head"><div><h3>Rule editor</h3><p>Text rule definition placeholder</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
         <div class="panel-body"><textarea class="code" spellcheck="false" aria-label="Rule editor">// Rules will be parsed here later.
 // Example shape:
@@ -390,10 +390,10 @@
         <article class="panel" data-panel>
           <header class="panel-head"><div><h3>Survival vitals</h3><p>Live defensive stats</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
-            <div class="meter"><label>Health <span>20 / 20</span></label><div class="bar"><i class="fill health" style="width:100%"></i></div></div>
-            <div class="meter"><label>Armor <span>0 / 20</span></label><div class="bar"><i class="fill armor" style="width:0%"></i></div></div>
-            <div class="meter"><label>Hunger <span>20 / 20</span></label><div class="bar"><i class="fill hunger" style="width:100%"></i></div></div>
-            <div class="meter"><label>Saturation <span>5 / 5</span></label><div class="bar"><i class="fill xp" style="width:100%"></i></div></div>
+            <div class="meter" data-meter="health"><label>Health <span>—</span></label><div class="bar"><i class="fill health" style="width:0%"></i></div></div>
+            <div class="meter" data-meter="armor"><label>Armor <span>—</span></label><div class="bar"><i class="fill armor" style="width:0%"></i></div></div>
+            <div class="meter" data-meter="food"><label>Hunger <span>—</span></label><div class="bar"><i class="fill hunger" style="width:0%"></i></div></div>
+            <div class="meter" data-meter="saturation"><label>Saturation <span>—</span></label><div class="bar"><i class="fill xp" style="width:0%"></i></div></div>
             <div class="switch-row"><span>Auto eat</span><button class="switch" data-action="toggle" aria-label="Toggle auto eat"></button></div>
             <div class="switch-row"><span>Auto respawn</span><button class="switch on" data-action="toggle" aria-label="Toggle auto respawn"></button></div>
           </div>
@@ -430,9 +430,8 @@
           <header class="panel-head"><div><h3>Event stream</h3><p>Filterable live event feed</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
             <div class="filters"><button class="chip active" data-action="filter">All</button><button class="chip" data-action="filter">Info</button><button class="chip" data-action="filter">Warn</button><button class="chip" data-action="filter">Error</button><button class="chip" data-action="filter">Chat</button><button class="chip" data-action="filter">Death</button></div>
-            <div class="log-list tall">
-              <div class="log-row"><time>--:--:--</time><span class="log-level info">INFO</span><span>UI shell loaded</span></div>
-              <div class="log-row"><time>--:--:--</time><span class="log-level warn">WARN</span><span>No event bridge attached</span></div>
+            <div class="log-list tall" data-live-log="events">
+              <div class="log-row muted"><time>--:--:--</time><span class="log-level muted">—</span><span>waiting for events</span></div>
             </div>
           </div>
         </article>
@@ -449,7 +448,7 @@
       <div class="grid grid-2">
         <article class="panel" data-panel>
           <header class="panel-head"><div><h3>Error console</h3><p>Panic and failure trace</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
-          <div class="panel-body"><div class="console error">&gt; no errors (template)</div><div class="row gap"><button class="btn small ghost" data-action="clear-errors">Clear</button><button class="btn small ghost" data-action="copy-errors">Copy</button></div></div>
+          <div class="panel-body"><div class="console error" data-live-log="errors">&gt; no errors</div><div class="row gap"><button class="btn small ghost" data-action="clear-log">Clear</button><button class="btn small ghost" data-action="export">Download</button></div></div>
         </article>
         <article class="panel" data-panel>
           <header class="panel-head"><div><h3>Export</h3><p>Log retention and download</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
@@ -505,7 +504,7 @@
           <div class="panel-body">
             <label class="field"><span>Address</span><input value="stem.acore.qzz.io" aria-label="Address"></label>
             <label class="field"><span>Port</span><input value="25565" aria-label="Port"></label>
-            <label class="field"><span>Username</span><input value="JaxBot" aria-label="Username"></label>
+            <label class="field"><span>Username</span><input data-live="bot-name" value="JaxBot" readonly aria-label="Username"></label>
             <label class="field"><span>Auth mode</span><select aria-label="Auth mode"><option>Offline</option><option>Microsoft</option></select></label>
             <label class="field"><span>Reconnect delay (sec)</span><input value="5" aria-label="Reconnect delay"></label>
           </div>
@@ -542,8 +541,8 @@
         <article class="panel" data-panel>
           <header class="panel-head"><div><h3>Advanced</h3><p>API and diagnostics</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
-            <label class="field"><span>Local API port</span><input value="8080" aria-label="API port"></label>
-            <label class="field"><span>API token</span><input type="password" value="••••••••" aria-label="API token"></label>
+            <label class="field"><span>Local API base</span><input data-live="api-base" readonly placeholder="detecting…" aria-label="API base"></label>
+            <label class="field"><span>API token</span><input type="password" value="" placeholder="none — LAN is open" aria-label="API token" readonly></label>
             <div class="switch-row"><span>Debug mode</span><button class="switch" data-action="toggle" aria-label="Toggle debug"></button></div>
             <div class="row gap"><button class="btn small" data-action="save-settings">Save</button><button class="btn small ghost" data-action="load-settings">Load</button><button class="btn small ghost" data-action="reset-settings">Reset</button></div>
           </div>
@@ -557,11 +556,13 @@
         <article class="panel" data-panel>
           <header class="panel-head"><div><h3>Local API</h3><p>Endpoints planned for wiring</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
-            <div class="endpoint"><span class="tag">GET</span><span class="mono">/api/status</span><small>bot state + server info</small></div>
-            <div class="endpoint"><span class="tag">POST</span><span class="mono">/api/chat</span><small>send a chat message</small></div>
-            <div class="endpoint"><span class="tag">GET</span><span class="mono">/api/players</span><small>tab list</small></div>
-            <div class="endpoint"><span class="tag">GET</span><span class="mono">/api/inventory</span><small>slot snapshot</small></div>
-            <div class="endpoint"><span class="tag">WS</span><span class="mono">/ws/events</span><small>live event stream</small></div>
+            <div class="endpoint"><span class="tag">GET</span><span class="mono">/state</span><small>vitals, position, inventory, task</small></div>
+            <div class="endpoint"><span class="tag">POST</span><span class="mono">/chat</span><small>say text or run a !command</small></div>
+            <div class="endpoint"><span class="tag">GET</span><span class="mono">/jobs</span><small>saved jobs and the running id</small></div>
+            <div class="endpoint"><span class="tag">GET</span><span class="mono">/config</span><small>config/jobs.json</small></div>
+            <div class="endpoint"><span class="tag">POST</span><span class="mono">/dig</span><small>walk to a block and break it</small></div>
+            <div class="endpoint"><span class="tag">POST</span><span class="mono">/goto</span><small>pathfind to x y z</small></div>
+            <div class="endpoint"><span class="tag">POST</span><span class="mono">/stop</span><small>cancel the task or job</small></div>
           </div>
         </article>
         <article class="panel" data-panel>
@@ -596,8 +597,8 @@
         <article class="panel" data-panel>
           <header class="panel-head"><div><h3>Quick start</h3><p>How to use this shell</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
-            <ol class="steps"><li>Pick a section in the sidebar.</li><li>Review the panels and tell me what to keep, remove or change.</li><li>Feature logic gets added one panel at a time later.</li></ol>
-            <div class="callout">Everything you click right now is a template — it will show a notice instead of controlling the bot.</div>
+            <ol class="steps"><li>Open this page from the bot's LAN origin (`http://192.168.1.100:6767/`) or from a static server.</li><li>Panels tagged <span class="tag ok">LIVE</span> read the bot over `/state`, `/jobs` and `/world_state.js`.</li><li>Still tagged <span class="tag tag-template">TEMPLATE</span> means the API does not expose that yet; the button keeps its old notice.</li></ol>
+            <div class="callout">The dashboard probes the control API on load and remembers the address. Pin it with `?api=http://host:8788` if the network moves.</div>
           </div>
         </article>
         <article class="panel" data-panel>
@@ -626,7 +627,7 @@
         <article class="panel" data-panel>
           <header class="panel-head"><div><h3>About</h3><p>Build information</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
-            <div class="kv"><span>UI</span><span class="mono">Control Deck shell v0.1</span></div>
+            <div class="kv"><span>UI</span><span class="mono">Control Deck · live v0.2</span></div>
             <div class="kv"><span>Bot framework</span><span class="mono">azalea main · MC 26.3</span></div>
             <div class="kv"><span>Default server</span><span class="mono">stem.acore.qzz.io:25565</span></div>
             <div class="kv"><span>Storage</span><span class="mono">D:\Projects\Minecraft_Ai</span></div>
@@ -638,5 +639,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite">UI template — this control isn't wired to the bot yet.</div>
 <script src="app.js"></script>
+<script src="live.js"></script>
 </body>
 </html>

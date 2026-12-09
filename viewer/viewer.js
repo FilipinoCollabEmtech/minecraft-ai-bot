@@ -2057,7 +2057,10 @@
     grid.className = "inv-grid";
     const bySlot = new Map(slots.map((slot) => [slot.slot, slot]));
     const selected = state.bot?.selected_hotbar;
-    for (let index = 0; index < total; index++) {
+    // Azalea's player menu keeps the 36 inventory slots at 9..44: 27 storage,
+    // then the hotbar at 36..44. Looping 0..total drew the crafting and armour
+    // cells and cut off the last four hotbar slots.
+    for (let index = 9; index <= 44; index++) {
       const slot = bySlot.get(index);
       const cell = document.createElement("div");
       cell.className = "inv-slot";

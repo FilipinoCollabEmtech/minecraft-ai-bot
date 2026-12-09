@@ -9,18 +9,18 @@ function notify(message) {
 }
 
 const viewMeta = {
-  overview: ['Overview', 'Everything at a glance. Panels are templates — no feature logic is connected yet.'],
-  chat: ['Chat & Commands', 'Message relay, command console and chat rules.'],
-  players: ['Players', 'Tab list, inspector and permission templates.'],
-  inventory: ['Inventory', 'Slots, equipment, containers and crafting templates.'],
-  navigation: ['Movement & Navigation', 'Movement pad, pathfinding, waypoints and world state.'],
-  automation: ['Automation', 'Task toggles, schedules, triggers and a rule editor.'],
-  combat: ['Combat & Survival', 'Vitals, combat log, death tracking and effects.'],
-  events: ['Events & Logs', 'Event stream, metrics, error console and export.'],
-  swarm: ['Swarm / Multi-bot', 'Fleet management and coordination templates.'],
-  settings: ['Settings', 'Connection, behavior, appearance and advanced options.'],
-  developer: ['Developer', 'Local API, scripting, plugins and webhook templates.'],
-  help: ['Help & About', 'Quick start, command reference and shortcuts.'],
+  overview: ['Overview', 'Live from the control API: connection, vitals, position and recent events.'],
+  chat: ['Chat & Commands', 'Say text and run !commands through the bot. Incoming chat is not exported yet.'],
+  players: ['Players', 'Players and nearby entities from the viewer export.'],
+  inventory: ['Inventory', 'Slots and equipment live from /state; containers and crafting are still templates.'],
+  navigation: ['Movement & Navigation', 'Teleport and pathfind through the control API; the movement pad is still a template.'],
+  automation: ['Automation', 'Saved woodcutter jobs are live; the behaviour toggles below are still templates.'],
+  combat: ['Combat & Survival', 'Vitals live from /state; combat and death tracking are still templates.'],
+  events: ['Events & Logs', 'Events raised by this page. The API has no event stream yet.'],
+  swarm: ['Swarm / Multi-bot', 'Fleet management templates.'],
+  settings: ['Settings', 'API address discovered on load; bot launch config is read-only.'],
+  developer: ['Developer', 'The control API endpoints this page uses.'],
+  help: ['Help & About', 'What is live, what is still a template.'],
 };
 
 function showView(name) {
