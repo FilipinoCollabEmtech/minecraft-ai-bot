@@ -41,6 +41,11 @@ The rendering approach follows [PrismarineJS/prismarine-viewer](https://github.c
 
 - `assets\textures.png` — 1024×256 block texture atlas (64×16 tiles), loaded with `flipY = false` so UV offsets in the model data address it directly. At startup the viewer copies each 16×16 tile into a padded canvas with a 4px edge-clamped gutter, and remaps every UV rect into that cell. The gutter keeps mipmaps from blending a transparent neighbour into a tile's edge, which would otherwise show as fringes and pinholes at distance. Opened as `file://` the canvas would be tainted, so it falls back to the raw atlas without mipmaps.
 - `assets\blockStates.js` - per-block models/UVs wrapped as `window.BLOCK_STATES`.
+- `assets\items.png` and `assets\items.js` - the same kind of atlas for the 831 item
+  textures plus a `{u, v, su, sv}` rect per item id, wrapped as `window.ITEM_TEXTURES`. A
+  dropped item has no model of its own in the jar, so the viewer draws it as a
+  camera-facing quad with that tile. It needs no gutter: the quad samples one 16×16
+  tile with nearest filtering and no mipmaps, so neighbours never blend in.
 - Grass, leaves, water and redstone use the same tint approach prismarine uses: grayscale atlas textures colored at render time.
 - `assets\steve.png` and `assets\hud\` - the player skin and the health/food icons drawn on the nameplate above the bot.
 
@@ -83,8 +88,15 @@ chunks, the cutaway plane) read as air and keep their faces.
 
 Every entity within 64 blocks of the bot is exported with its kind, position
 and, for players, the tab-list name. Other players render as a Steve rig with a
-name tag; mobs render as a box sized to the mob and coloured per kind; dropped
-items and experience orbs render small and gold.
+name tag; mobs render as a box sized to the mob and coloured per kind;
+experience orbs render small and gold.
+
+Dropped items carry their item id, which the bot reads from the entity's
+metadata. An id that is also a block state (a log, a torch, cobblestone) draws
+as a 28% block model spinning on the floor; anything else (tools, food, arrows)
+draws as a billboarded sprite from `items.png`, with a `0.5`-block quad turned
+to face the camera every frame. Unknown ids and the first frame before the item
+atlas arrives fall back to the old box.
 
 ## Jobs
 
@@ -145,7 +157,7 @@ The Steve figure with the nametag, hearts and hunger bar is the bot; wire boxes 
 `src/telemetry/world_viewer.rs` is a bevy plugin added in `src/main.rs`. On azalea's `GameTick` schedule it:
 
 - reads the local player's `Position`, `LookDirection` and `WorldName`
-- collects every other entity within 64 blocks (kind, position, name, health, yaw)
+- collects every other entity within 64 blocks (kind, position, name, health, yaw, and the item id for dropped items)
 - takes a 5×5 chunk area around the bot and a vertical slice from `bot.y - 8` to `bot.y + 24`
 - encodes each block as a two-character palette index per layer
 - atomically rewrites `viewer/world_state.js` as `window.WORLD_STATE = {...};`

@@ -25,7 +25,7 @@ use azalea::{
         tick::GameTick,
     },
     ecs::{self as bevy_ecs, prelude::*},
-    entity::metadata::Health,
+    entity::metadata::{Health, ItemItem},
     entity::{EntityKindComponent, LocalEntity, LookDirection, Position},
     local_player::Hunger,
     physics::PhysicsSystems,
@@ -84,6 +84,7 @@ fn export_world(
             Option<&GameProfileComponent>,
             Option<&Health>,
             Option<&LookDirection>,
+            Option<&ItemItem>,
         ),
         Without<LocalEntity>,
     >,
@@ -121,14 +122,21 @@ fn export_world(
 
     let mut entities: Vec<EntityFrame> = others
         .iter()
-        .filter_map(|(kind, entity_position, profile, health, look)| {
+        .filter_map(|(kind, entity_position, profile, health, look, carried)| {
             let distance = (entity_position.x - position.x).hypot(entity_position.z - position.z);
             if distance > ENTITY_RADIUS {
                 return None;
             }
+            // Dropped items are all the same entity kind, so the viewer needs
+            // the stack to tell a log from an axe. `ItemItem` carries it; a
+            // stack can be empty while the entity is still in flight.
+            let item = carried
+                .filter(|item| item.0.is_present())
+                .map(|item| item.0.kind().to_str());
             Some(EntityFrame {
                 kind: kind.0.to_str(),
                 name: profile.map(|profile| profile.0.name.clone()),
+                item,
                 x: entity_position.x,
                 y: entity_position.y,
                 z: entity_position.z,
@@ -200,6 +208,8 @@ struct Frame {
 struct EntityFrame {
     kind: &'static str,
     name: Option<String>,
+    /// Item id for `minecraft:item` entities, so a dropped log is not a box.
+    item: Option<&'static str>,
     x: f64,
     y: f64,
     z: f64,
@@ -298,6 +308,7 @@ fn build_snapshot(
             .map(|entity| json!({
                 "kind": entity.kind,
                 "name": entity.name,
+                "item": entity.item,
                 "x": entity.x,
                 "y": entity.y,
                 "z": entity.z,

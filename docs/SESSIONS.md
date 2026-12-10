@@ -307,3 +307,36 @@ The bot process is up but the server has been answering `Server closed connectio
 seconds since 19:29, so the live viewer still shows the 02:22 snapshot. That is the remote end,
 not the client; the reconnect loop is doing what it should. Visual checks for the new assets
 used a fixture snapshot in a temp copy of `viewer/` for that reason.
+### 20:26 A - dropped items: sprite atlas, exporter field, viewer
+
+Scope is items first, mobs later. `scripts/build_viewer_assets.py` grew `bake_items()`, which
+writes `viewer/assets/items.js` + `items.png` (831 `textures/item/*.png`, 64x16 tiles). Mobs are
+not done: the jar has 743 entity skins but zero entity model JSONs, so common mobs need
+hand-written box models in a separate pass.
+
+`src/telemetry/world_viewer.rs` now reads each entity's `ItemItem` metadata and exports
+`"item": "minecraft:iron_axe"` next to `kind`, so two dropped items are distinguishable; the
+field is `null` for everything else.
+
+I touched B's paths again, one commit:
+
+- `viewer/assets/items.js`, `items.png` - new files, generated from the 26.3 jar.
+- `viewer/index.html` - one script tag for `items.js`.
+- `viewer/viewer.js` - `itemMarker()` picked by entity id: block ids reuse the block model at
+  28%, the rest are billboarded quads from `items.png` (nearest, no mipmaps, one shared
+  material). The inspect card gained an `item` row and titles the card by the item. Picking
+  needed no change: `pickScene` walks the `entityGroup` children recursively, so the sprite
+  meshes were already reachable.
+- `viewer/README.md` - the two new asset files, the dropped-item paragraph, and the exporter's
+  new field.
+- root `README.md` - half a sentence about item sprites.
+
+Rebuild assets with:
+
+```
+python scripts/build_viewer_assets.py --jar client-26.3.jar --out viewer/assets
+```
+
+It rewrites the block files too; the output was verified byte-identical to what was committed
+before, so that is safe. Fixture screenshot in a temp copy of `viewer/` shows the real sprites
+and the two mini blocks; block/entity picking still resolves.

@@ -42,6 +42,11 @@
   let atlasUV = null;
   let opaqueAtlasMaterial = null;
   let translucentAtlasMaterial = null;
+  /// Dropped-item sprites live in their own atlas. A block item reuses the
+  /// block geometry instead, so this is only for tools, food and the like.
+  let itemAtlasTexture = null;
+  let itemMaterial = null;
+  const itemGeometries = new Map();
   const materialCache = new Map();
   const geometryCache = new Map();
   let lastBotPos = null;
@@ -896,6 +901,109 @@
     return tex;
   }
 
+  /// Sprite atlas for dropped items that are not blocks. Nearest and no
+  /// mipmaps: an item is a flat icon, and mip levels eat its outline.
+  function loadItemAtlas() {
+    itemAtlasTexture = new THREE.TextureLoader().load("assets/items.png", () => {
+      if ("colorSpace" in itemAtlasTexture) itemAtlasTexture.colorSpace = THREE.SRGBColorSpace;
+      itemAtlasTexture.needsUpdate = true;
+      itemMaterial = new THREE.MeshBasicMaterial({
+        map: itemAtlasTexture,
+        alphaTest: 0.5,
+        side: THREE.DoubleSide,
+      });
+      itemMaterial.userData.cached = true;
+      // Anything drawn before the atlas arrived was a box; rebuild it.
+      lastUpdated = -1;
+    });
+    itemAtlasTexture.flipY = false;
+    itemAtlasTexture.magFilter = THREE.NearestFilter;
+    itemAtlasTexture.minFilter = THREE.NearestFilter;
+    itemAtlasTexture.generateMipmaps = false;
+  }
+
+  /// One quad with the item's rect baked into its UVs, so every sprite shares
+  /// the atlas texture and a single material.
+  function itemSpriteGeometry(id) {
+    const name = id.replace(/^minecraft:/, "");
+    const cached = itemGeometries.get(name);
+    if (cached) return cached;
+    // The bake keys every entry by its full id, the same way the snapshot
+    // reports it; a bare "iron_axe" would never match.
+    const rect = window.ITEM_TEXTURES && window.ITEM_TEXTURES[`minecraft:${name}`];
+    if (!rect) return null;
+
+    const half = 0.25;
+    const u0 = rect.u;
+    const u1 = rect.u + rect.su;
+    const v0 = rect.v;
+    const v1 = rect.v + rect.sv;
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.Float32BufferAttribute([
+      -half, 0, 0,
+      half, 0, 0,
+      half, half * 2, 0,
+      -half, half * 2, 0,
+    ], 3));
+    // flipY is off, so v grows downwards in the image: the quad's bottom edge
+    // takes the bottom row of the tile.
+    geom.setAttribute("uv", new THREE.Float32BufferAttribute([
+      u0, v1,
+      u1, v1,
+      u1, v0,
+      u0, v0,
+    ], 2));
+    geom.setIndex([0, 1, 2, 0, 2, 3]);
+    geom.computeBoundingSphere();
+    itemGeometries.set(name, geom);
+    return geom;
+  }
+
+  /// A dropped item. Block items reuse the block model as a mini block (the
+  /// viewer already has the geometry and atlas); everything else is a
+  /// camera-facing sprite from the item atlas.
+  function itemMarker(entity) {
+    const id = (entity.item || "").replace(/^minecraft:/, "");
+    const key = `item:${id}`;
+    const template = mobTemplates.get(key);
+    if (template) return template.clone();
+
+    const group = new THREE.Group();
+    const blockKey = id ? resolveBlockStateKey(id) || id : "";
+    if (blockKey && window.BLOCK_STATES && window.BLOCK_STATES[blockKey]) {
+      // Block geometry is modelled from its 0..1 corner, so the mesh is offset
+      // to centre the shrunken block on the item's position, and the spin goes
+      // on a pivot for the same reason.
+      const geom = geometryFor(id);
+      const mesh = new THREE.Mesh(geom, materialsFor(id, geom));
+      const size = 0.28;
+      mesh.scale.setScalar(size);
+      mesh.position.set(-size / 2, 0.02, -size / 2);
+      const pivot = new THREE.Group();
+      pivot.rotation.y = Math.PI / 4;
+      pivot.add(mesh);
+      group.add(pivot);
+    } else {
+      const geom = id ? itemSpriteGeometry(id) : null;
+      if (!geom || !itemMaterial) {
+        // Unknown id or the atlas has not loaded yet: the old box is better
+        // than nothing, and the snapshot rebuild swaps it once the atlas lands.
+        return mobMarker("minecraft:item");
+      }
+      const mesh = new THREE.Mesh(geom, itemMaterial);
+      mesh.position.y = 0.1;
+      mesh.userData.billboard = true;
+      group.add(mesh);
+    }
+    mobTemplates.set(key, group);
+    return group.clone();
+  }
+
+  function entityMarker(entity) {
+    if ((entity.kind || "") === "minecraft:item" && entity.item) return itemMarker(entity);
+    return mobMarker(entity.kind);
+  }
+
   /// Non-player entities get a box sized roughly to the mob, feet on the
   /// ground. Cached and cloned so a snapshot rebuild reuses geometry.
   function mobMarker(kind) {
@@ -1124,6 +1232,7 @@
       loadSnapshot();
     });
     configureAtlas(atlasTexture);
+    loadItemAtlas();
 
     scene = new THREE.Scene();
     scene.background = makeSkyTexture();
@@ -1327,6 +1436,12 @@
     camera.rotation.y = yaw;
     camera.rotation.x = pitch;
 
+    // Dropped items are flat quads; make them face the camera so they read as
+    // icons rather than as cards seen edge-on.
+    entityGroup.traverse((object) => {
+      if (object.userData.billboard) object.quaternion.copy(camera.quaternion);
+    });
+
     renderer.render(scene, camera);
 
     fpsFrames++;
@@ -1483,7 +1598,7 @@
       if (entity.y + 1 < (data.y_min ?? -Infinity) || entity.y > (data.y_max ?? Infinity) + 1) continue;
       const kind = entity.kind || "minecraft:unknown";
       if (kind !== "minecraft:player" && insideSolid(chunks, entity, opaque)) continue;
-      const marker = kind === "minecraft:player" ? playerMarker(entity.name) : mobMarker(kind);
+      const marker = kind === "minecraft:player" ? playerMarker(entity.name) : entityMarker(entity);
       marker.position.set(entity.x, entity.y, entity.z);
       if (kind === "minecraft:player") marker.rotation.y = mcYaw(entity.yaw);
       // Picking walks up from the hit mesh to this group.
@@ -1949,9 +2064,10 @@
       const live = pick.isBot && lastBot ? lastBot : null;
       const kind = entity.kind || "minecraft:unknown";
       const living = kind.includes("player") || (kind !== "minecraft:item" && kind !== "minecraft:experience_orb");
-      title.textContent = entity.name || shortName(kind);
+      title.textContent = entity.name || shortName(entity.item || kind);
       body.append(
         row("kind", "kind", kind),
+        ...(entity.item ? [row("item", "item", entity.item)] : []),
         row("pos", "position", formatPos(live || entity)),
         row("distance", "distance", pick.isBot ? "0.0 m" : `${(entityDistance(entity) ?? pick.distance).toFixed(1)} m`)
       );

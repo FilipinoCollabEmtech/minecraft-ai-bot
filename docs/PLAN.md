@@ -642,3 +642,13 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   Importer checks: every UV rect inside its tile, no missing texture references, 10,513 faces,
   0 degenerate. The poplar/sulfur/wool/concrete/straw-bed fallbacks and the poplar/red-shrub
   tints are gone from `viewer.js`; only the future-version stairs/slab safety net is left.
+- **Dropped items draw their real texture** - every item entity was a 0.2 box tinted gold, so a
+  log next to an axe looked identical. The jar ships item textures but no item models, so
+  `bake_items()` copies the 831 `textures/item/*.png` into a 64x16 `items.png` plus
+  `items.js` (a `{u, v, su, sv}` rect per id); `viewer.js` draws those as camera-facing 0.5-block
+  quads in one material, and reuses the block model at 28% for ids that are also block states
+  (logs, torches, cobblestone). The bot now reads the stack from each item entity's `ItemItem`
+  metadata and exports `"item": "minecraft:…"` alongside the kind, which is the only way to tell
+  two dropped items apart; the inspect card gained an `item` row and titles the card by the item
+  instead of "item". Fixture screenshot: axe, diamond, apple, cooked beef and arrow read as
+  icons, log and cobblestone as mini blocks, picking and Inspect resolve all of them.

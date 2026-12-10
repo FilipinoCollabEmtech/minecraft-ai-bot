@@ -438,6 +438,59 @@ def bake(jar: Jar, out_dir: str):
     return baked_states, atlas
 
 
+ITEM_PREFIX = "assets/minecraft/textures/item/"
+
+
+def bake_items(jar: Jar, out_dir: str):
+    """One sprite rect per item, in an atlas of its own.
+
+    A dropped item is a flat icon, so each texture gets the same 16 px tile as
+    the blocks and `viewer.js` bakes the rect into a billboarded quad. Block
+    items (a dropped log, a torch) keep the block model as a mini block and are
+    not in here: their textures already live in the block atlas.
+    """
+    names = sorted(
+        name[len(ITEM_PREFIX):-4]
+        for name in jar.names
+        if name.startswith(ITEM_PREFIX) and name.endswith(".png")
+    )
+
+    atlas = Atlas()
+    for name in names:
+        atlas.add(f"item/{name}", jar)
+
+    cols, rows = atlas.save(os.path.join(out_dir, "items.png"))
+    tile_su, tile_sv = 1.0 / cols, 1.0 / rows
+
+    rects = OrderedDict()
+    for name in names:
+        tile = atlas.index.get(f"item/{name}")
+        if tile is None:
+            continue
+        tx, ty = tile % cols, tile // cols
+        rects[f"minecraft:{name}"] = OrderedDict(
+            u=tx * tile_su,
+            v=ty * tile_sv,
+            su=tile_su,
+            sv=tile_sv,
+        )
+
+    payload = "window.ITEM_TEXTURES = " + json.dumps(
+        rects, separators=(",", ":"), ensure_ascii=False
+    ) + ";\n"
+    with open(os.path.join(out_dir, "items.js"), "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(payload)
+
+    print(f"items: {len(rects)}  atlas: {cols}x{rows} tiles")
+    if atlas.scaled:
+        print(f"  resized to {TILE}px: {', '.join(sorted(atlas.scaled)[:8])}")
+    if atlas.animated:
+        print(f"  animated, first frame: {', '.join(sorted(atlas.animated)[:8])}")
+    if atlas.missing:
+        print(f"  missing: {', '.join(sorted(atlas.missing)[:8])}")
+    return rects
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jar", required=True, help="Minecraft client jar to read")
@@ -449,6 +502,7 @@ def main():
         if not any(n.startswith("assets/minecraft/blockstates/") for n in jar.names):
             sys.exit("that jar has no assets/minecraft/blockstates - is it a client jar?")
         bake(jar, args.out)
+        bake_items(jar, args.out)
     finally:
         jar.close()
 
