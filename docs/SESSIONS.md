@@ -280,3 +280,30 @@ the live bot (Busy, `dig: walk ...`), real inventory and 96-entity world export.
 Files: `ui/live.js` (new), `ui/index.html`, `ui/app.js`, `ui/README.md`, root `README.md`,
 `viewer/viewer.js` (4-line inventory loop fix), `viewer/README.md`. Nothing in `src/`, `config/` or
 the build. `config.json` (MCP) was already dirty when I started; untouched by me.
+
+
+### 19:46 A - 26.3 viewer assets (commit `6cac1fd`)
+
+The user's question about where the missing textures come from answered itself once the jar was
+inspected: wkd.gg and mineutils both build their render data from Mojang's own client jar, so
+there is nothing to scrape. `scripts/build_viewer_assets.py` now regenerates
+`viewer/assets/blockStates.js` and `viewer/assets/textures.png` from the jar of the release the
+server runs.
+
+I touched three of B's paths, deliberately and in one commit:
+
+- `viewer/assets/**` - regenerated. 1,288 blockstates, 961 textures, 1024x256 atlas. The old
+  files were baked for 1.21.4, which is why 120 blocks drew as flat colours.
+- `viewer/viewer.js` - removed the poplar/sulfur/cinnabar/wool/concrete/straw-bed guesses from
+  `resolveBlockStateKey` and the poplar/red-shrub tints from `tintFor`, because those blocks now
+  exist and their models carry no `tintindex`; keeping the tints would have double-tinted them.
+  Only the future-version stairs/slab safety net is left. B's inventory loop fix is untouched.
+- root `README.md` - one sentence about where models/textures come from.
+
+If B is mid-edit in `viewer.js`, take the committed file as the base. Do not hand-edit the
+assets: rerun the script after a version bump and read the counts it prints.
+
+The bot process is up but the server has been answering `Server closed connection` every few
+seconds since 19:29, so the live viewer still shows the 02:22 snapshot. That is the remote end,
+not the client; the reconnect loop is doing what it should. Visual checks for the new assets
+used a fixture snapshot in a temp copy of `viewer/` for that reason.
