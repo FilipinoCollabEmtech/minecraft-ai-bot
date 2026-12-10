@@ -7,67 +7,137 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-cube" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8 21 8v8.2l-9 5-9-5V8z"/><path d="m3 8 9 5 9-5M12 13v8.2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-6.4A8 8 0 0 1 11 4h2a8 8 0 0 1 8 8z"/><path d="M8 11h8M8 15h5"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.1 2.7-5.2 6-5.2s6 2.1 6 5.2"/><circle cx="17.5" cy="9.5" r="2.5"/><path d="M16 14.6c2.8.2 5 2.1 5 4.9"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="m3 7 9 4 9-4M12 11v10"/></symbol>
+  <symbol id="i-compass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m16.2 7.8-2.4 5.9-6 2.5 2.5-6z"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="7.5" width="16" height="12" rx="3.5"/><path d="M12 4v3.5"/><circle cx="9" cy="13" r="1" fill="currentColor"/><circle cx="15" cy="13" r="1" fill="currentColor"/><path d="M9.5 16.5h5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l8 3v5.7c0 4.8-3.4 7.9-8 9.3-4.6-1.4-8-4.5-8-9.3V6z"/><path d="m8.8 12 2.2 2.2 4.2-4.4"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.6-6.5 4.4 13 2.6-6.5H21"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.2a2.7 2.7 0 1 1 3.7 2.5c-.9.4-1.3 1-1.3 2.1"/><circle cx="12" cy="17" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.2 5.2 6.6 6.6M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4 5.2 18.8"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18.5 8.5a6.5 6.5 0 1 0-13 0c0 7-3 7-3 9h19c0-2-3-2-3-9z"/><path d="M10 21h4"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.7 6.7a8 8 0 1 0 10.6 0"/></symbol>
+  <symbol id="i-ping" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="12" r="6.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12a8.5 8.5 0 1 1-2.5-6"/><path d="M20.5 3.5V9H15"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="6" width="12" height="12" rx="2.2"/></symbol>
+  <symbol id="i-zap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M13 2 4.5 14H11l-1 8 8.5-12H12z"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+</svg>
 <div class="app">
   <header class="topbar">
     <div class="brand">
-      <div class="brand-mark">▦</div>
+      <div class="brand-mark"><svg><use href="#i-cube"/></svg></div>
       <div><strong>Minecraft AI</strong><small>Control Deck · live</small></div>
     </div>
+    <button class="palette-trigger" data-action="palette" aria-label="Open command palette">
+      <svg><use href="#i-search"/></svg>
+      <span>Jump to a panel or action…</span>
+      <kbd class="kbd">Ctrl K</kbd>
+    </button>
     <div class="topbar-meta">
       <span class="pill" id="global-status"><i class="dot off"></i><span>Disconnected</span></span>
       <span class="pill mono" id="server-pill">stem.acore.qzz.io:25565</span>
       <span class="pill mono" id="clock">--:--:--</span>
-      <button class="icon-btn" data-action="theme" title="Toggle theme">◐</button>
-      <button class="icon-btn" data-action="notifications" title="Notifications">⚑<span class="badge-dot"></span></button>
-      <button class="icon-btn" data-action="settings" title="Settings">⚙</button>
+      <button class="icon-btn" data-action="theme" title="Toggle theme (Ctrl D)"><svg><use href="#i-sun"/></svg></button>
+      <button class="icon-btn" data-action="notifications" title="Notifications"><svg><use href="#i-bell"/></svg><span class="badge-dot"></span></button>
+      <button class="icon-btn" data-action="settings" title="Settings"><svg><use href="#i-sliders"/></svg></button>
     </div>
   </header>
 
   <aside class="sidebar">
     <nav class="nav">
       <p class="nav-label">Workspace</p>
-      <button class="nav-item active" data-view="overview"><span>▣</span>Overview</button>
-      <button class="nav-item" data-view="chat"><span>✉</span>Chat &amp; Commands</button>
-      <button class="nav-item" data-view="players"><span>♟</span>Players</button>
-      <button class="nav-item" data-view="inventory"><span>▤</span>Inventory</button>
-      <button class="nav-item" data-view="navigation"><span>⌖</span>Movement &amp; Navigation</button>
+      <button class="nav-item active" data-view="overview"><span class="ic"><svg><use href="#i-grid"/></svg></span><span class="label">Overview</span></button>
+      <button class="nav-item" data-view="chat"><span class="ic"><svg><use href="#i-chat"/></svg></span><span class="label">Chat &amp; Commands</span></button>
+      <button class="nav-item" data-view="players"><span class="ic"><svg><use href="#i-users"/></svg></span><span class="label">Players</span></button>
+      <button class="nav-item" data-view="inventory"><span class="ic"><svg><use href="#i-box"/></svg></span><span class="label">Inventory</span></button>
+      <button class="nav-item" data-view="navigation"><span class="ic"><svg><use href="#i-compass"/></svg></span><span class="label">Movement &amp; Navigation</span></button>
       <p class="nav-label">Behavior</p>
-      <button class="nav-item" data-view="automation"><span>⟳</span>Automation</button>
-      <button class="nav-item" data-view="combat"><span>⚔</span>Combat &amp; Survival</button>
-      <button class="nav-item" data-view="events"><span>≋</span>Events &amp; Logs</button>
-      <button class="nav-item" data-view="swarm"><span>⧉</span>Swarm / Multi-bot</button>
+      <button class="nav-item" data-view="automation"><span class="ic"><svg><use href="#i-bot"/></svg></span><span class="label">Automation</span></button>
+      <button class="nav-item" data-view="combat"><span class="ic"><svg><use href="#i-shield"/></svg></span><span class="label">Combat &amp; Survival</span></button>
+      <button class="nav-item" data-view="events"><span class="ic"><svg><use href="#i-activity"/></svg></span><span class="label">Events &amp; Logs</span></button>
+      <button class="nav-item" data-view="swarm"><span class="ic"><svg><use href="#i-layers"/></svg></span><span class="label">Swarm / Multi-bot</span></button>
       <p class="nav-label">System</p>
-      <button class="nav-item" data-view="settings"><span>⚙</span>Settings</button>
-      <button class="nav-item" data-view="developer"><span>⌘</span>Developer</button>
-      <button class="nav-item" data-view="help"><span>?</span>Help &amp; About</button>
+      <button class="nav-item" data-view="settings"><span class="ic"><svg><use href="#i-sliders"/></svg></span><span class="label">Settings</span></button>
+      <button class="nav-item" data-view="developer"><span class="ic"><svg><use href="#i-terminal"/></svg></span><span class="label">Developer</span></button>
+      <button class="nav-item" data-view="help"><span class="ic"><svg><use href="#i-help"/></svg></span><span class="label">Help &amp; About</span></button>
     </nav>
+    <div class="viewer-card">
+      <div class="vc-top"><strong>3D World Viewer</strong><span class="tag">:6767</span></div>
+      <small>Live chunk mesh, entities and dropped items.</small>
+      <a id="viewer-link" href="http://127.0.0.1:6767/" target="_blank" rel="noreferrer"><svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#i-eye"/></svg>Open viewer</a>
+    </div>
     <div class="sidebar-foot">
       <div class="foot-line"><i class="dot off"></i><span>Bot core: idle</span></div>
       <div class="foot-line"><span>Azalea main · MC 26.3</span></div>
-      <div class="foot-line"><span>UI shell v0.2</span></div>
+      <div class="foot-line"><span>UI shell v0.3</span></div>
     </div>
   </aside>
 
   <main class="main">
     <div class="view-head">
       <div>
+        <span class="eyebrow"><i class="line"></i><span id="view-kicker">Workspace / Overview</span></span>
         <h1 id="view-title">Overview</h1>
         <p id="view-subtitle">Live from the control API: connection, vitals, position and recent events.</p>
       </div>
       <div class="head-actions">
         <button class="btn ghost" data-action="add-panel">+ Add panel</button>
         <button class="btn ghost" data-action="reset-layout">Reset layout</button>
-        <button class="btn primary" data-action="connect">Connect bot</button>
+        <button class="btn primary" data-action="connect"><svg><use href="#i-power"/></svg>Connect bot</button>
       </div>
     </div>
 
     <!-- OVERVIEW -->
     <section class="view active" id="view-overview">
+      <section class="hero" aria-label="Live bot summary">
+        <div class="hero-id">
+          <div class="hero-avatar"><span id="hero-initials">JB</span><i class="dot off" id="hero-dot"></i></div>
+          <div>
+            <div class="eyebrow"><span id="hero-state">Offline</span> · <span id="hero-world">overworld</span></div>
+            <h2 id="hero-name">JaxBot</h2>
+            <p id="hero-task">Waiting for the control API…</p>
+          </div>
+        </div>
+        <div class="hero-vitals">
+          <div class="ring health" id="hero-hp-ring" style="--v:0"><div><b id="hero-hp">—</b><small>Health</small></div></div>
+          <div class="ring food" id="hero-food-ring" style="--v:0"><div><b id="hero-food">—</b><small>Hunger</small></div></div>
+          <div class="ring sense" id="hero-sense-ring" style="--v:0"><div><b id="hero-sense">—</b><small>Sense</small></div></div>
+        </div>
+        <div class="hero-loc">
+          <div class="loc-label"><span>Position</span><b id="hero-dim">overworld</b></div>
+          <div class="hero-coords">
+            <span><i>X</i><b id="hero-x">—</b></span>
+            <span><i>Y</i><b id="hero-y">—</b></span>
+            <span><i>Z</i><b id="hero-z">—</b></span>
+          </div>
+        </div>
+        <div class="hero-actions">
+          <button class="btn small" data-action="chat-test"><svg><use href="#i-ping"/></svg>Ping</button>
+          <button class="btn small ghost" data-action="refresh-inv"><svg><use href="#i-refresh"/></svg>Refresh</button>
+          <button class="btn small ghost" data-action="stop-path"><svg><use href="#i-stop"/></svg>Stop</button>
+          <button class="btn small danger" data-action="panic"><svg><use href="#i-zap"/></svg>Panic</button>
+        </div>
+        <div class="hero-spark">
+          <span class="spark-label">Sense rate<b id="hero-sense-label">—</b></span>
+          <canvas id="sense-spark" width="960" height="68"></canvas>
+          <span class="spark-label" style="text-align:right">Uptime<b id="hero-uptime">—</b></span>
+        </div>
+      </section>
       <div class="grid grid-4">
-        <article class="stat-card"><span class="stat-label">Session uptime</span><strong data-live="uptime">—</strong><small>Since this page connected</small></article>
-        <article class="stat-card"><span class="stat-label">Chat sent</span><strong data-live="messages">0</strong><small>From this dashboard</small></article>
-        <article class="stat-card"><span class="stat-label">Sense rate</span><strong data-live="sense">—</strong><small>Snapshots per second</small></article>
-        <article class="stat-card"><span class="stat-label">Memory</span><strong data-live="memory">—</strong><small>Not exported by the API</small></article>
+        <article class="stat-card"><span class="stat-icon"><svg><use href="#i-refresh"/></svg></span><span class="stat-label">Session uptime</span><strong data-live="uptime">—</strong><small>Since this page connected</small></article>
+        <article class="stat-card"><span class="stat-icon"><svg><use href="#i-chat"/></svg></span><span class="stat-label">Chat sent</span><strong data-live="messages">0</strong><small>From this dashboard</small></article>
+        <article class="stat-card"><span class="stat-icon"><svg><use href="#i-activity"/></svg></span><span class="stat-label">Sense rate</span><strong data-live="sense">—</strong><small>Snapshots per second</small></article>
+        <article class="stat-card"><span class="stat-icon"><svg><use href="#i-layers"/></svg></span><span class="stat-label">Memory</span><strong data-live="memory">—</strong><small>Not exported by the API</small></article>
       </div>
 
       <div class="grid grid-2">
@@ -103,6 +173,11 @@
               <button class="action" data-action="stop-path"><span>■</span>Stop path</button>
               <button class="action" data-action="reload"><span>⟳</span>Reload plugins</button>
               <button class="action danger" data-action="panic"><span>⚠</span>Stop all</button>
+            </div>
+            <div class="panel-foot quick-foot">
+              <div><span>Control API</span><b class="mono" id="quick-api">discovering…</b></div>
+              <div><span>Poll</span><b class="mono">1 s</b></div>
+              <div><span>Auth</span><b class="mono">none · LAN</b></div>
             </div>
           </div>
         </article>
@@ -209,7 +284,7 @@
           <header class="panel-head"><div><h3>Player list</h3><p>Players and nearby entities</p></div><div class="panel-actions"><span class="tag tag-template">TEMPLATE</span><button class="icon-btn" data-action="collapse">–</button></div></header>
           <div class="panel-body">
             <div class="search"><input type="search" placeholder="Find player or mob…" aria-label="Find player"></div>
-            <div class="table-wrap"><table><thead><tr><th>Player</th><th>Health</th><th>Distance</th><th>State</th><th></th></tr></thead><tbody data-live="players">
+            <div class="table-wrap"><table><thead><tr><th>Player</th><th>Health</th><th>Distance</th><th>State</th><th class="right">Actions</th></tr></thead><tbody data-live="players">
               <tr class="muted"><td colspan="5">Waiting for the viewer export…</td></tr>
             </tbody></table></div>
           </div>
@@ -637,7 +712,22 @@
     </section>
   </main>
 </div>
-<div class="toast" id="toast" role="status" aria-live="polite">UI template — this control isn't wired to the bot yet.</div>
+<div class="palette" id="palette" hidden>
+  <div class="palette-backdrop" data-action="palette-close"></div>
+  <div class="palette-box" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="palette-search">
+      <svg><use href="#i-search"/></svg>
+      <input id="palette-input" type="text" placeholder="Jump to a panel, player or action…" autocomplete="off" spellcheck="false">
+      <kbd class="kbd">Esc</kbd>
+    </div>
+    <div class="palette-list" id="palette-list"></div>
+    <div class="palette-foot">
+      <span>↑ ↓ to move · ↵ to open</span>
+      <span class="row gap"><i class="dot ok"></i>Control Deck</span>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite">UI template - this control isn't wired to the bot yet.</div>
 <script src="app.js"></script>
 <script src="live.js"></script>
 </body>

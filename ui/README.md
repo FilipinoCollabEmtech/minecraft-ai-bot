@@ -32,18 +32,25 @@ network you trust.
 
 ## What is live
 
+- **Shell** — icon sidebar grouped by Workspace / Behavior / System, an
+  accent colour per page, a command palette on **Ctrl K**, and a viewer card
+  that follows the host the dashboard was opened from.
 - **Header / sidebar** — online, busy or disconnected, and the bot core line.
-- **Overview** — uptime since this page connected, chat sent from this page,
-  sense rate, the connection banner, task stage, job, health/hunger/saturation,
-  position/yaw/on-ground, dimension, and a recent-event list.
+- **Overview** — the hero band (name, portrait initials, health/hunger/sense
+  rings, position, quick actions, sense sparkline) plus uptime since this page
+  connected, chat sent, sense rate, the connection banner, task stage, job,
+  health/hunger/saturation, position/yaw/on-ground, dimension, and a
+  recent-event list.
 - **Chat & Commands** — `POST /chat` for plain text and `!commands`; the console
   keeps what this page sent. Received chat is not exported by the API yet.
 - **Players** — every player, then the nearest 12 other entities, from the
-  viewer's `world_state.js`; **Inspect** fills the detail panel, **Go to** posts
-  `/goto`.
+  viewer's `world_state.js`; dropped items show their real item id; **Inspect**
+  fills the detail panel, **Go to** posts `/goto`.
 - **Inventory** — the real 41-slot snapshot from `/state`: 27 storage slots, the
   9 hotbar slots (selected one outlined), armour and offhand, item detail on
-  hover, and **Refresh**.
+  hover, and **Refresh**. Item cells use the viewer's baked `items.png` atlas
+  when it is reachable, falling back to the item name for blocks that have no
+  item sprite.
 - **Movement & Navigation** — teleport to X/Y/Z, path goal `x,y,z`, copy current
   coordinates, stop; the last goal is shown back.
 - **Automation** — saved woodcutter jobs from `GET /jobs`, with Start/Stop and
@@ -61,6 +68,23 @@ triggers, the rule editor, containers and crafting, combat log and effects,
 death tracking, swarm management, scripts, plugins, webhooks, the mini-map and
 the settings that change how the bot launches. Those buttons still show
 "… is a template — logic isn't wired yet."
+
+## Shell and layout
+
+The v0.3 shell is opinionated: a fixed 64 px top bar, a grouped icon sidebar,
+one accent hue per view, and a bento overview with a live hero band. All of it
+lives in `styles.css`; the markup stays hand-editable.
+
+- **Ctrl K** opens the command palette (`app.js`). It lists every panel plus a
+  few wired actions; arrows move, Enter opens, Esc closes.
+- **Hero band** (`live.js`) mirrors `/state`: portrait initials, online state,
+  health/hunger/sense rings, coordinates, uptime and a 96-sample sense
+  sparkline drawn on `<canvas id="sense-spark">`.
+- **Item cells** (`live.js`) inject the viewer's `assets/items.js` when a
+  viewer base is known, then use `assets/items.png` as a CSS background. The
+  script tag needs no CORS; the PNG is only painted, never read into a canvas.
+- The viewer card in the sidebar links to `:6767` on whatever host the page was
+  opened from.
 
 ## How it is wired
 

@@ -77,6 +77,7 @@
           viewerBase = deriveViewer(base);
           localStorage.setItem("mcdeck-api", base);
           localStorage.setItem("mcdeck-viewer", viewerBase);
+          loadItemAtlas();
           const field = $('[data-live="api-base"]');
           if (field) field.value = base;
           log("info", `control API at ${base}`);
@@ -216,9 +217,113 @@
     }
   }
 
+  /* ----------------------------------------------------------- hero ---- */
+
+  let heroOnline = false;
+  let heroBusy = false;
+  const senseSamples = [];
+
+  function initials(name) {
+    const words = String(name || "AI")
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .split(/[^a-z0-9]+/i)
+      .filter(Boolean);
+    const letters = words.length > 1 ? `${words[0][0]}${words[1][0]}` : (words[0] || "AI").slice(0, 2);
+    return letters.toUpperCase() || "AI";
+  }
+
+  function setRing(selector, value, max) {
+    const el = $(selector);
+    if (!el) return;
+    const pct = Number.isFinite(value) ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
+    el.style.setProperty("--v", pct.toFixed(2));
+  }
+
+  function renderHero() {
+    const s = state;
+    const b = s?.bot;
+    const name = world?.bot?.name || "JaxBot";
+    setText("#hero-name", name);
+    setText("#hero-initials", initials(name));
+    setText("#hero-state", heroOnline ? (heroBusy ? "Busy" : "Online") : (apiBase ? "Offline" : "Searching"));
+    const dimension = shortKind(world?.world || "");
+    setText("#hero-world", dimension || "overworld");
+    setText("#hero-dim", dimension || "overworld");
+    setText("#hero-task", heroOnline
+      ? (s?.job ? `Running job · ${s.job}` : runningTask() || "Idle · no task running")
+      : (apiBase ? "Control API unreachable — retrying" : "Looking for the control API…"));
+    const dot = $("#hero-dot");
+    if (dot) dot.className = `dot ${heroOnline ? (heroBusy ? "warn" : "ok") : "off"}`;
+    setText("#hero-hp", Number.isFinite(b?.health) ? Math.round(b.health) : "—");
+    setText("#hero-food", Number.isFinite(b?.food) ? Math.round(b.food) : "—");
+    setText("#hero-sense", Number.isFinite(s?.sense?.hz) ? s.sense.hz.toFixed(1) : "—");
+    setText("#hero-sense-label", Number.isFinite(s?.sense?.hz) ? `${s.sense.hz.toFixed(1)} snapshots / s` : "waiting for telemetry");
+    setText("#hero-uptime", heroOnline && onlineSince ? duration(Date.now() - onlineSince) : "—");
+    setText("#hero-x", fmtNumber(b?.x, 1));
+    setText("#hero-y", fmtNumber(b?.y, 1));
+    setText("#hero-z", fmtNumber(b?.z, 1));
+    setRing("#hero-hp-ring", b?.health, 20);
+    setRing("#hero-food-ring", b?.food, 20);
+    setRing("#hero-sense-ring", s?.sense?.hz, 20);
+  }
+
+  function pushSense(hz) {
+    if (!Number.isFinite(hz)) return;
+    senseSamples.push(hz);
+    if (senseSamples.length > 96) senseSamples.shift();
+    drawSpark();
+  }
+
+  function drawSpark() {
+    const canvas = document.getElementById("sense-spark");
+    if (!canvas || !canvas.getContext) return;
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = "rgba(255,255,255,.06)";
+    ctx.lineWidth = 1;
+    for (let row = 1; row < 4; row++) {
+      const y = (h / 4) * row;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+    if (senseSamples.length < 2) return;
+    const max = Math.max(1, ...senseSamples) * 1.15;
+    const pts = senseSamples.map((value, index) => [
+      (index / (senseSamples.length - 1)) * w,
+      h - Math.max(2, (value / max) * (h - 6)),
+    ]);
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (const [x, y] of pts) ctx.lineTo(x, y);
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    const area = ctx.createLinearGradient(0, 0, 0, h);
+    area.addColorStop(0, "rgba(94,234,212,.28)");
+    area.addColorStop(1, "rgba(94,234,212,0)");
+    ctx.fillStyle = area;
+    ctx.fill();
+    ctx.beginPath();
+    pts.forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    ctx.strokeStyle = "#5eead4";
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+    const [lx, ly] = pts[pts.length - 1];
+    ctx.beginPath();
+    ctx.arc(lx - 1, ly, 3, 0, Math.PI * 2);
+    ctx.fillStyle = "#b9f227";
+    ctx.fill();
+  }
+
   function renderState() {
     const s = state;
     const online = !!s?.online;
+    heroOnline = online;
+    heroBusy = !!s?.busy;
     if (online && !wasOnline) {
       onlineSince = Date.now();
       log("info", "bot online");
@@ -262,6 +367,8 @@
     setText('[data-live="onground"]', b ? (b.on_ground ? "true" : "false") : "—");
 
     renderVitals();
+    renderHero();
+    pushSense(s?.sense?.hz);
 
     if (Number.isFinite(b?.health)) {
       if (lastHealth !== null && b.health < lastHealth - 0.5) log("warn", `health ${b.health.toFixed(0)} (was ${lastHealth.toFixed(0)})`);
@@ -293,6 +400,9 @@
 
   function renderDisconnected() {
     setPill(apiBase ? "offline" : "searching");
+    setText("#quick-api", apiBase ? "unreachable" : "discovering…");
+    heroOnline = false;
+    renderHero();
     const banner = $('[data-live="banner"]');
     if (banner) {
       const dot = $("i", banner);
@@ -327,6 +437,42 @@
 
   const range = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
 
+  let itemTextures = null;
+  let itemAtlasUrl = "";
+  let itemAtlasRequested = false;
+
+  // The viewer bakes every item sprite from the client jar. The dashboard can
+  // reuse that atlas for free: a script tag is not subject to CORS, and the
+  // PNG is only used as a CSS background, so no canvas tainting either.
+  function loadItemAtlas() {
+    if (!viewerBase || itemTextures || itemAtlasRequested) return;
+    itemAtlasRequested = true;
+    const script = document.createElement("script");
+    script.async = true;
+    script.src = `${viewerBase}/assets/items.js?t=${Date.now()}`;
+    script.onload = () => {
+      itemTextures = window.ITEM_TEXTURES || null;
+      itemAtlasUrl = `${viewerBase}/assets/items.png`;
+      renderInventory();
+    };
+    script.onerror = () => {
+      itemAtlasRequested = false;
+    };
+    document.head.append(script);
+  }
+
+  function itemSprite(id) {
+    if (!itemTextures || !id) return null;
+    const key = String(id).startsWith("minecraft:") ? id : `minecraft:${id}`;
+    const rect = itemTextures[key];
+    if (!rect || !rect.su || !rect.sv) return null;
+    return {
+      image: `url("${itemAtlasUrl}")`,
+      size: `${(100 / rect.su).toFixed(4)}% ${(100 / rect.sv).toFixed(4)}%`,
+      position: `${((rect.u / (1 - rect.su)) * 100).toFixed(4)}% ${((rect.v / (1 - rect.sv)) * 100).toFixed(4)}%`,
+    };
+  }
+
   function slotCell(slot, extra) {
     const cell = document.createElement("div");
     cell.className = "slot" + (extra ? ` ${extra}` : "");
@@ -338,6 +484,19 @@
     cell.replaceChildren();
     cell.classList.toggle("empty", !slot);
     cell.classList.toggle("filled", !!slot);
+    cell.classList.remove("has-sprite");
+    if (slot) {
+      const sprite = itemSprite(slot.item);
+      if (sprite) {
+        const art = document.createElement("i");
+        art.className = "sprite";
+        art.style.backgroundImage = sprite.image;
+        art.style.backgroundSize = sprite.size;
+        art.style.backgroundPosition = sprite.position;
+        cell.classList.add("has-sprite");
+        cell.append(art);
+      }
+    }
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = slot ? shortKind(slot.item) : "";
@@ -461,7 +620,7 @@
 
     renderedEntities = list.filter(entity => {
       if (!query) return true;
-      const name = String(entity.name || shortKind(entity.kind)).toLowerCase();
+      const name = entityLabel(entity).toLowerCase();
       return name.includes(query) || shortKind(entity.kind).includes(query);
     });
 
@@ -479,13 +638,25 @@
 
     for (const entity of renderedEntities) {
       const row = document.createElement("tr");
+      const nameCell = document.createElement("td");
+      const chip = document.createElement("span");
+      chip.className = "entity-name";
+      const avatar = document.createElement("span");
+      avatar.className = "mini-avatar" + (entity.self ? " self" : entity.kind === "minecraft:player" ? " player" : entity.kind === "minecraft:item" ? " item" : "");
+      const label = entityLabel(entity);
+      avatar.textContent = entity.kind === "minecraft:item" ? "◈" : initials(label);
+      const text = document.createElement("span");
+      text.textContent = label;
+      chip.append(avatar, text);
+      nameCell.append(chip);
       row.append(
-        cellText(entity.name || shortKind(entity.kind), "mono"),
+        nameCell,
         cellText(Number.isFinite(entity.health) ? String(Math.round(entity.health)) : "—"),
         cellText(Number.isFinite(entity.distance) ? `${entity.distance.toFixed(1)} m` : "—"),
         cellTag(entity.self ? "Bot" : entity.kind === "minecraft:player" ? "Player" : entity.kind === "minecraft:item" ? "Item" : "Mob"),
       );
       const action = document.createElement("td");
+      action.className = "right";
       const button = document.createElement("button");
       button.className = "link";
       button.dataset.action = "inspect-entity";
@@ -500,6 +671,13 @@
       const again = list.find(entity => entityKey(entity) === selectedKey);
       if (again) renderEntityDetail(again);
     }
+  }
+
+  function entityLabel(entity) {
+    if (!entity) return "—";
+    if (entity.self) return world?.bot?.name || entity.name || "bot";
+    if (entity.kind === "minecraft:item" && entity.item) return shortKind(entity.item);
+    return entity.name || shortKind(entity.kind);
   }
 
   function cellText(text, className) {
@@ -519,7 +697,7 @@
   }
 
   function renderEntityDetail(entity) {
-    setText('[data-live="player-name"]', entity.self ? (world?.bot?.name || "bot") : (entity.name || shortKind(entity.kind)));
+    setText('[data-live="player-name"]', entityLabel(entity));
     setText('[data-live="player-sub"]', entity.self ? "this bot" : shortKind(entity.kind));
     setText('[data-live="entity-kind"]', entity.self ? "bot" : shortKind(entity.kind));
     setText('[data-live="entity-pos"]', Number.isFinite(entity.x) ? `${entity.x.toFixed(1)} ${entity.y.toFixed(1)} ${entity.z.toFixed(1)}` : "—");
@@ -896,6 +1074,9 @@
     try {
       if (!apiBase && !(await discover())) throw new Error("control API unreachable");
       state = await api("/state");
+      setText("#quick-api", apiBase ? apiBase.replace(/^https?:\/\//, "") : "—");
+      const apiField = $('[data-live="api-base"]');
+      if (apiField && apiBase) apiField.value = apiBase;
       errorLogged = false;
       renderState();
       renderInventory();
@@ -917,6 +1098,7 @@
     if (viewerBase) {
       const ok = await loadWorld();
       if (!ok) viewerBase = null;
+      else loadItemAtlas();
     }
     setTimeout(worldLoop, document.hidden ? WORLD_MS * 2 : WORLD_MS);
   }
@@ -946,6 +1128,7 @@
       setPill("searching");
       addConsole("> no API yet - retrying");
     }
+    loadItemAtlas();
     stateLoop();
     worldLoop();
     jobsLoop();
@@ -968,13 +1151,13 @@
     const style = document.createElement("style");
     style.textContent = `
       /* live.js - only the bits the template did not already style */
-      .slot { position: relative; display: flex; align-items: center; justify-content: center; text-align: center; overflow: hidden; }
-      .slot .name { font: 9px/1.05 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--text); padding: 2px; overflow-wrap: anywhere; }
-      .slot .count { position: absolute; right: 2px; bottom: 1px; padding: 0 2px; border-radius: 3px; background: rgba(0, 0, 0, .65); font: 9px/1.2 ui-monospace, monospace; color: var(--text); }
-      .slot.empty { opacity: .45; }
-      .slot.filled { border-color: rgba(124, 156, 255, .35); }
-      .slot.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); opacity: 1; }
       .live-jobs .switch-row { align-items: flex-start; }
+      .entity-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+      .entity-name > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .mini-avatar { width: 24px; height: 24px; flex: none; display: inline-grid; place-items: center; border-radius: 7px; border: 1px solid var(--line-strong); background: rgba(255,255,255,.04); color: var(--muted); font: 9px/1 ui-monospace, monospace; font-weight: 700; letter-spacing: .02em; }
+      .mini-avatar.self { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
+      .mini-avatar.player { border-color: rgba(196,181,253,.4); background: rgba(196,181,253,.1); color: #c4b5fd; }
+      .mini-avatar.item { border-color: rgba(252,211,77,.35); background: rgba(252,211,77,.08); color: #fcd34d; }
     `;
     document.head.append(style);
   }
