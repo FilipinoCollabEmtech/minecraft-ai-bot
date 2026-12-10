@@ -173,7 +173,7 @@
 
       const meta = document.createElement("span");
       meta.className = "meta";
-      meta.textContent = `${job.skill} · ${job.sapling_spots?.length ?? 0} spots`;
+      meta.textContent = `${job.skill} · ${job.sapling_spots?.length ?? 0} spot${(job.sapling_spots?.length ?? 0) === 1 ? "" : "s"}`;
 
       const editBtn = button("Edit", () => edit(job));
       const toggle = running === job.id

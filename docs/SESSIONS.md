@@ -340,3 +340,91 @@ python scripts/build_viewer_assets.py --jar client-26.3.jar --out viewer/assets
 It rewrites the block files too; the output was verified byte-identical to what was committed
 before, so that is safe. Fixture screenshot in a temp copy of `viewer/` shows the real sprites
 and the two mini blocks; block/entity picking still resolves.
+
+### 22:05 B - dashboard + viewer shell rewrite (uid v0.3)
+
+Visual pass over B's whole lane, no bot or `src/**` changes.
+
+**Dashboard (`ui/`)**
+
+- `styles.css` rewritten: dark map-console shell, glass panels, one accent hue per
+  view (`--va`), bento stats, radar mini-map, command palette, responsive
+  sidebar, light theme kept.
+- `index.html`: icon sidebar, top-bar palette trigger, overview hero band
+  (portrait, health/hunger/sense rings, coords, quick actions, sense canvas),
+  `#palette` markup. Every `data-live` / `data-live-log` / `data-meter` hook and
+  every `id` `live.js` reads is unchanged.
+- `app.js`: real Ctrl-K palette (panels + wired actions), per-view breadcrumb,
+  instant scroll on view change, viewer card follows `location.hostname`, nav
+  titles for the icon-only breakpoint, theme toast.
+- `live.js`: hero renderer + 96-sample sense sparkline, item sprites in inventory
+  from the viewer's baked atlas, entity chips in the Players table, dropped items
+  show their `item` id instead of a generic "Item" (e.g. `diamond`, `oak log`).
+
+**Viewer (`viewer/`)**
+
+- `index.html` HUD rewritten: brand + FPS card, segmented floating toolbar,
+  telemetry card, bottom inspect dock, left job board, legend/build chips,
+  responsive breakpoints.
+- `viewer.js`: Cutaway/Textures/First-person now write their text into a `.lbl`
+  span when present, so the icons are not erased. No renderer logic changed.
+
+**Verified**
+
+- `node --check` on `ui/app.js`, `ui/live.js`, `viewer/viewer.js`.
+- Fixture API on `:8788` (`D:\Temp\ui-stub.js`) fed the real `/state` shape:
+  hero rings 20/20/9.8, sparkline, 15 filled slots, 8 item sprites, Players rows
+  for bot/player/items/mobs, `/jobs` board, palette open + filter. No JS errors.
+- Viewer served statically on `:6768`: canvas renders at 27-30 fps, 8 toolbar
+  buttons, telemetry and inspect dock present; only expected 404s for `/state`
+  and `/jobs` because the static server has no API.
+- The real bot process was not running during this pass (port 6767 closed), so
+  the live bot check used the fixture. Re-check after A restarts it.
+
+### 22:20 B - ui/viewer polish done, sitting in the tree for A to commit
+
+Second visual pass, still no `src/**` or `config.json` changes.
+
+- Overview footer shows the resolved control API (`#quick-api`), Settings fills
+  `data-live="api-base"` even when the API came from `?api=` / localStorage.
+- Players table gained an "Actions" column header; the Inspect cell is right aligned.
+- Viewer HUD: job rows are two-line (name, then meta + Edit/Start/×) so long ids
+  are not clipped, the job board clears the brand card (top 78px), and dropped
+  items/meters get HUD CSS for A's `assets/hud` hearts and `.icon` slot canvases.
+- `viewer/jobs.js`: "1 spot" singular, no logic change.
+
+Verified on fixtures: `:8788` + `:8082` for the deck (overview, players, chat,
+inventory, navigation, automation, events, settings, developer, light theme) and
+`:8799` for the viewer (telemetry hearts 14/20 + food, job board with 3 rows,
+inspect card on `JaxBot` with the 36-cell inventory and 13 icons). `node --check`
+clean on `ui/app.js`, `ui/live.js`, `viewer/viewer.js`, `viewer/jobs.js`.
+
+The working tree also carries A's uncommitted mob-model/slot-icon work in
+`viewer/viewer.js`, `scripts/build_viewer_assets.py`, `viewer/assets/**`; B did
+not stage or commit anything. `config.json` is still the pre-existing dirt.
+
+### 22:30 A - mobs, chests, inventory icons and real HUD meters
+
+Viewer work only; no `src/**`, `Cargo.*` or `config.json` changes. Owner overlap:
+`viewer/viewer.js`, `viewer/assets/**`, `viewer/index.html` (small additions on top of B's
+HUD rewrite) and `viewer/README.md` (assets/entities sections). B's `ui/**` tree is left
+untouched for A to commit as a separate commit.
+
+- `scripts/build_viewer_assets.py`: `bake_entity_skins()` copies 17 entity skins at native
+  size to `viewer/assets/entities/` and writes `entities.js` (`window.ENTITY_SKINS` with
+  file+w+h); `bake_hud_icons()` copies the 26.3 hearts/drumsticks; `bake()` emits hand-built
+  two-element chest models (UVs in skin pixels, model marked `skin`) for `chest`,
+  `trapped_chest`, `ender_chest`.
+- `viewer/viewer.js`: `MOB_MODELS` + `skinBoxGeometry`/`mobModel` for zombie, skeleton,
+  creeper, spider, cow, pig, sheep (+wool, 6x6x6 fur head so the face shows), chicken,
+  slime (translucent); all entities rotate by yaw. `materialsFor` sends `skin` models to
+  `entitySkinMaterial`. Inventory cells draw cached 32x32 icons (iso block cube or item
+  sprite, flat particle tile for thin models). Telemetry health/food are 10-icon meters.
+- `viewer/index.html`: loads `assets/entities.js`, meter markup/CSS, `.inv-slot .icon`.
+- `viewer/README.md`: documents entities/HUD assets, chest baking and inventory icons.
+
+Verified on the fixture world served at `:6790`: solo screenshots of all nine mobs at
+yaw 0 (zombie face, creeper face, cow/pig/sheep/chicken/skeleton/spider/slime shapes),
+closed chest block in the old diorama, inventory of 18 ids with every cell showing an
+icon and no text fallback, telemetry 13/20 hearts + 7/20 dimmed food. `node --check`
+clean on `viewer/viewer.js`, `viewer/assets/entities.js` and the edited scripts.

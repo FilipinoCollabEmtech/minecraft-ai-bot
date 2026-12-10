@@ -244,13 +244,151 @@ def uv_for(base_u, base_v, tile_su, tile_sv, uv):
     }
 
 
+CHEST_SKINS = OrderedDict(
+    chest="chest_normal",
+    trapped_chest="chest_trapped",
+    ender_chest="chest_ender",
+)
+
+# Entity skins the viewer's hand-built mob models use. Names are the atlas keys
+# `entities.js` exposes; the chests share the same folder.
+ENTITY_SKINS = OrderedDict([
+    ("zombie", "zombie/zombie.png"),
+    ("skeleton", "skeleton/skeleton.png"),
+    ("creeper", "creeper/creeper.png"),
+    ("spider", "spider/spider.png"),
+    ("cow", "cow/cow_temperate.png"),
+    ("pig", "pig/pig_temperate.png"),
+    ("sheep", "sheep/sheep.png"),
+    ("sheep_wool", "sheep/sheep_wool.png"),
+    ("chicken", "chicken/chicken_temperate.png"),
+    ("slime", "slime/slime.png"),
+    ("squid", "squid/squid.png"),
+    ("glow_squid", "squid/glow_squid.png"),
+    ("dolphin", "dolphin/dolphin.png"),
+    ("bat", "bat/bat.png"),
+    ("chest_normal", "chest/normal.png"),
+    ("chest_trapped", "chest/trapped.png"),
+    ("chest_ender", "chest/ender.png"),
+])
+
+SKIN_SIZE = 64  # every chest skin and most mob skins are 64x64 or 64x32
+
+
+def skin_face_rects(u: int, v: int, w: int, h: int, d: int):
+    """Vanilla box unwrap in skin pixels: face name -> (x, y, w, h).
+
+    Same layout `ModelPart.addBox` uses, so the chest elements below address
+    `entity/chest/*.png` exactly the way the game does.
+    """
+    return OrderedDict([
+        ("up", (u + d, v, w, d)),
+        ("down", (u + d + w, v, w, d)),
+        ("east", (u, v + d, d, h)),
+        ("north", (u + d, v + d, w, h)),
+        ("west", (u + d + w, v + d, d, h)),
+        ("south", (u + d + w + d, v + d, w, h)),
+    ])
+
+
+def skin_element(box_from, box_to, u, v, skin=SKIN_SIZE):
+    width = box_to[0] - box_from[0]
+    height = box_to[1] - box_from[1]
+    depth = box_to[2] - box_from[2]
+    faces = OrderedDict()
+    for face_name, (x, y, w, h) in skin_face_rects(u, v, width, height, depth).items():
+        faces[face_name] = {"texture": OrderedDict(
+            u=x / skin, v=y / skin, su=w / skin, sv=h / skin
+        )}
+    return OrderedDict([("from", list(box_from)), ("to", list(box_to)), ("faces", faces)])
+
+
+def chest_model(skin: str):
+    """A closed chest: 14/16 block base plus a 5px lid, from the entity skin.
+
+    Chests are block entities with `builtin/entity` models, so the jar's block
+    models have no elements at all and used to render as a full cube of the
+    particle texture. `viewer.js` sees `skin` and materials the geometry with
+    the same PNG the game uses.
+    """
+    return OrderedDict([
+        ("skin", skin),
+        ("textures", OrderedDict()),
+        ("elements", [
+            skin_element((1, 0, 1), (15, 10, 15), 0, 19),
+            skin_element((1, 10, 1), (15, 15, 15), 0, 0),
+        ]),
+    ])
+
+
+ENTITY_PREFIX = "assets/minecraft/textures/entity/"
+
+# Vanilla HUD icons for the health/food meters. The jar's 26.3 sprites replace
+# the older grey hearts the viewer shipped with.
+HUD_ICONS = OrderedDict([
+    ("heart_empty", "gui/sprites/hud/heart/container.png"),
+    ("heart_full", "gui/sprites/hud/heart/full.png"),
+    ("heart_half", "gui/sprites/hud/heart/half.png"),
+    ("food_empty", "gui/sprites/hud/food_empty.png"),
+    ("food_full", "gui/sprites/hud/food_full.png"),
+    ("food_half", "gui/sprites/hud/food_half.png"),
+])
+
+
+def bake_hud_icons(jar: Jar, out_dir: str):
+    folder = os.path.join(out_dir, "hud")
+    os.makedirs(folder, exist_ok=True)
+    saved = 0
+    for name, rel in HUD_ICONS.items():
+        data = jar.read("assets/minecraft/textures/" + rel)
+        if data is None:
+            print(f"  hud icon missing: {rel}")
+            continue
+        with open(os.path.join(folder, f"{name}.png"), "wb") as handle:
+            handle.write(data)
+        saved += 1
+    print(f"hud icons: {saved}")
+
+
+def bake_entity_skins(jar: Jar, out_dir: str):
+    """Copy the entity skins the hand-built mob models texture themselves with.
+
+    Mob skins are small (a few hundred bytes) and need their full resolution,
+    so they stay individual files instead of joining the 16px block atlas. The
+    generated `entities.js` carries the file name and the skin size, which is
+    all a model needs to turn packed pixel UVs into texture coordinates.
+    """
+    folder = os.path.join(out_dir, "entities")
+    os.makedirs(folder, exist_ok=True)
+    manifest = OrderedDict()
+    for name, rel in ENTITY_SKINS.items():
+        data = jar.read(ENTITY_PREFIX + rel)
+        if data is None:
+            print(f"  entity skin missing: {rel}")
+            continue
+        image = Image.open(io.BytesIO(data))
+        with open(os.path.join(folder, f"{name}.png"), "wb") as handle:
+            handle.write(data)
+        manifest[name] = OrderedDict(
+            file=f"entities/{name}.png", w=image.size[0], h=image.size[1]
+        )
+        image.close()
+
+    payload = "window.ENTITY_SKINS = " + json.dumps(
+        manifest, separators=(",", ":"), ensure_ascii=False
+    ) + ";\n"
+    with open(os.path.join(out_dir, "entities.js"), "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(payload)
+    print(f"entity skins: {len(manifest)}")
+    return manifest
+
+
 def bake(jar: Jar, out_dir: str):
     states = sorted(
         name[len("assets/minecraft/blockstates/"):-5]
         for name in jar.names
         if name.startswith("assets/minecraft/blockstates/") and name.endswith(".json")
     )
-
     atlas = Atlas()
     resolved: dict[str, dict] = {}
     flat: list[str] = []
@@ -418,6 +556,15 @@ def bake(jar: Jar, out_dir: str):
             variant["y"] = entry["y"]
         baked_states[block] = {"variants": {"": [variant]}}
 
+    # Block entities carry a `builtin/entity` model, so their block model has
+    # no elements. Chests are common enough to model here; the rest keep the
+    # particle-textured box fallback in the viewer.
+    for block, skin in CHEST_SKINS.items():
+        if block in baked_states:
+            baked_states[block] = {
+                "variants": {"": [{"model": chest_model(skin)}]}
+            }
+
     payload = "window.BLOCK_STATES = " + json.dumps(
         baked_states, separators=(",", ":"), ensure_ascii=False
     ) + ";\n"
@@ -503,6 +650,8 @@ def main():
             sys.exit("that jar has no assets/minecraft/blockstates - is it a client jar?")
         bake(jar, args.out)
         bake_items(jar, args.out)
+        bake_entity_skins(jar, args.out)
+        bake_hud_icons(jar, args.out)
     finally:
         jar.close()
 

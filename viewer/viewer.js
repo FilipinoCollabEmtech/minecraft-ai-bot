@@ -602,6 +602,9 @@
 
     const buffers = { positions: [], normals: [], uvs: [], colors: [], indices: [] };
     const variantRot = (variant.x || variant.y) ? { x: variant.x || 0, y: variant.y || 0 } : null;
+    // A block-entity model points at its own skin instead of the block atlas,
+    // so its UVs are already final and must not be remapped into a tile.
+    const remapUV = model.skin ? (tex) => tex : (atlasUV ? atlasUV : (tex) => tex);
     const elements = Array.isArray(model.elements) ? model.elements : [];
     const seenFullCube = new Set();
 
@@ -627,7 +630,7 @@
           const tex = face?.texture;
           if (!tex || !Number.isFinite(tex.u) || !Number.isFinite(tex.su)) continue;
           const tint = tintFor(name, face.tintindex);
-          pushFace(buffers, faceName, [x0, y0, z0, x1, y1, z1], atlasUV ? atlasUV(tex) : tex, tint, face.rotation || 0, el.rotation || null, variantRot, mask);
+          pushFace(buffers, faceName, [x0, y0, z0, x1, y1, z1], remapUV(tex), tint, face.rotation || 0, el.rotation || null, variantRot, mask);
         }
       }
     } else {
@@ -669,7 +672,22 @@
     return geom;
   }
 
+  /// Chests are block entities: their model points at an entity skin rather
+  /// than a block texture, and `geometryFor` left its UVs in skin space.
+  function blockModelSkin(name) {
+    const rawKey = (name || "").replace(/^minecraft:/, "");
+    const blockKey = resolveBlockStateKey(rawKey) || rawKey;
+    return firstVariant(window.BLOCK_STATES[blockKey])?.model?.skin || null;
+  }
+
   function materialsFor(name, geom) {
+    if (texturesEnabled && geom !== boxGeometry) {
+      const skin = blockModelSkin(name);
+      if (skin) {
+        const mat = entitySkinMaterial(skin);
+        if (mat) return mat;
+      }
+    }
     if (texturesEnabled && opaqueAtlasMaterial && translucentAtlasMaterial && geom !== boxGeometry) {
       return isTranslucentBlock(name) ? translucentAtlasMaterial : opaqueAtlasMaterial;
     }
@@ -1004,10 +1022,223 @@
     return mobMarker(entity.kind);
   }
 
+  // --- entity models ------------------------------------------------------
+  //
+  // The jar ships entity skins but no models (models are code in the client),
+  // so the common mobs are built here from the vanilla box layout. Part
+  // positions are skin pixels from the feet, y up; each tuple is
+  // [skinU, skinV, cx, cy, cz, w, h, d, rot?].
+
+  const MOB_MODELS = {
+    // Humanoids reuse the Steve layout; left limbs have their own skin regions
+    // on the 64x64 player-style zombie skin.
+    zombie: {
+      skin: "zombie",
+      parts: [
+        [0, 0, 0, 28, 0, 8, 8, 8],
+        [16, 16, 0, 18, 0, 8, 12, 4],
+        [40, 16, 6, 18, 0, 4, 12, 4],
+        [32, 48, -6, 18, 0, 4, 12, 4],
+        [0, 16, 2, 6, 0, 4, 12, 4],
+        [16, 48, -2, 6, 0, 4, 12, 4],
+      ],
+    },
+    skeleton: {
+      skin: "skeleton",
+      parts: [
+        [0, 0, 0, 28, 0, 8, 8, 8],
+        [16, 16, 0, 18, 0, 8, 12, 4],
+        [40, 16, 5, 18, 0, 2, 12, 2],
+        [40, 16, -5, 18, 0, 2, 12, 2],
+        [0, 16, 1, 6, 0, 2, 12, 2],
+        [0, 16, -1, 6, 0, 2, 12, 2],
+      ],
+    },
+    creeper: {
+      skin: "creeper",
+      parts: [
+        [0, 0, 0, 22, 0, 8, 8, 8],
+        [16, 16, 0, 12, 0, 8, 12, 4],
+        [0, 16, 2, 3, 4, 4, 6, 4],
+        [0, 16, -2, 3, 4, 4, 6, 4],
+        [0, 16, 2, 3, -4, 4, 6, 4],
+        [0, 16, -2, 3, -4, 4, 6, 4],
+      ],
+    },
+    spider: {
+      skin: "spider",
+      parts: [
+        [32, 4, 0, 9, -7, 8, 8, 8],
+        [0, 0, 0, 9, 0, 6, 6, 6],
+        [0, 12, 0, 9, 9, 10, 8, 12],
+        [18, 0, 9, 9, -5, 16, 2, 2, [0, 0, -12]],
+        [18, 0, 9, 9, -1, 16, 2, 2, [0, 0, -12]],
+        [18, 0, 9, 9, 3, 16, 2, 2, [0, 0, -12]],
+        [18, 0, 9, 9, 7, 16, 2, 2, [0, 0, -12]],
+        [18, 0, -9, 9, -5, 16, 2, 2, [0, 0, 12]],
+        [18, 0, -9, 9, -1, 16, 2, 2, [0, 0, 12]],
+        [18, 0, -9, 9, 3, 16, 2, 2, [0, 0, 12]],
+        [18, 0, -9, 9, 7, 16, 2, 2, [0, 0, 12]],
+      ],
+    },
+    // Quadruped bodies are modelled upright and turned on their side, exactly
+    // like ModelQuadruped, so the packed skin lands on the right faces.
+    cow: {
+      skin: "cow",
+      parts: [
+        [0, 0, 0, 20, -11, 8, 8, 6],
+        [18, 4, 0, 17, 1, 12, 18, 10, [-90, 0, 0]],
+        [0, 16, 4, 6, 6, 4, 12, 4],
+        [0, 16, -4, 6, 6, 4, 12, 4],
+        [0, 16, 4, 6, -6, 4, 12, 4],
+        [0, 16, -4, 6, -6, 4, 12, 4],
+      ],
+    },
+    pig: {
+      skin: "pig",
+      parts: [
+        [0, 0, 0, 12, -6, 8, 8, 8],
+        [28, 8, 0, 10, 0, 10, 16, 8, [-90, 0, 0]],
+        [0, 16, 3, 3, 5, 4, 6, 4],
+        [0, 16, -3, 3, 5, 4, 6, 4],
+        [0, 16, 3, 3, -5, 4, 6, 4],
+        [0, 16, -3, 3, -5, 4, 6, 4],
+      ],
+    },
+    sheep: {
+      skin: "sheep",
+      parts: [
+        [0, 0, 0, 18, -8, 6, 6, 8],
+        // The wool head layer is a 6x6x6 cube: one pixel shallower than the
+        // 6x6x8 skin head, so the face pokes out of the fleece like vanilla.
+        [0, 0, 0, 18, -8, 6, 6, 6, null, 0.5, "sheep_wool"],
+        [28, 8, 0, 15, 0, 8, 16, 6, [-90, 0, 0]],
+        [0, 0, 0, 15, 0, 8, 16, 6, [-90, 0, 0], 0.5, "sheep_wool"],
+        [0, 16, 3, 6, 5, 4, 12, 4],
+        [0, 16, -3, 6, 5, 4, 12, 4],
+        [0, 16, 3, 6, -5, 4, 12, 4],
+        [0, 16, -3, 6, -5, 4, 12, 4],
+      ],
+    },
+    chicken: {
+      skin: "chicken",
+      parts: [
+        [0, 0, 0, 12, -4.5, 4, 6, 3],
+        [14, 0, 0, 10, -5, 4, 2, 2],
+        [14, 4, 0, 8, -5, 2, 2, 2],
+        [0, 9, 0, 8, 0, 6, 8, 6, [-90, 0, 0]],
+        [24, 13, 3.5, 7, 0, 1, 4, 6],
+        [24, 13, -3.5, 7, 0, 1, 4, 6],
+        [26, 0, 1.5, 2.5, 0.5, 3, 5, 3],
+        [26, 0, -1.5, 2.5, 0.5, 3, 5, 3],
+      ],
+    },
+    slime: {
+      skin: "slime",
+      scale: 0.62,
+      parts: [[0, 0, 0, 8, 0, 16, 16, 16]],
+    },
+  };
+
+  const entityMaterials = new Map();
+  const mobModelTemplates = new Map();
+
+  // Slime's gel texture is drawn with alpha, so an alpha-tested cutout would
+  // leave only the eyes floating. Draw it translucent instead.
+  const SKIN_STYLE = {
+    slime: { transparent: true, opacity: 0.72, alphaTest: 0.05, depthWrite: false },
+  };
+
+  function entitySkinMaterial(name) {
+    if (entityMaterials.has(name)) return entityMaterials.get(name);
+    const info = window.ENTITY_SKINS && window.ENTITY_SKINS[name];
+    if (!info) return null;
+    const tex = new THREE.TextureLoader().load(`assets/${info.file}`);
+    tex.flipY = false;
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    if ("colorSpace" in tex) tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshLambertMaterial({
+      map: tex,
+      vertexColors: true,
+      alphaTest: 0.5,
+      side: THREE.DoubleSide,
+      ...(SKIN_STYLE[name] || {}),
+    });
+    mat.userData.cached = true;
+    entityMaterials.set(name, mat);
+    return mat;
+  }
+
+  /// One packed-skin box, centred on its own origin. Same UV layout the Steve
+  /// rig uses, so `pushFace` does the face orientation.
+  function skinBoxGeometry(wPx, hPx, dPx, u, v, texW, texH, inflate = 0) {
+    const buffers = { positions: [], normals: [], uvs: [], colors: [], indices: [] };
+    const hw = wPx / 32 + inflate;
+    const hh = hPx / 32 + inflate;
+    const hd = dPx / 32 + inflate;
+    const bounds = [-hw, -hh, -hd, hw, hh, hd];
+    const rect = (x, y, w, h) => ({ u: x / texW, v: y / texH, su: w / texW, sv: h / texH });
+    const white = 0xffffff;
+    pushFace(buffers, "north", bounds, rect(u + dPx, v + dPx, wPx, hPx), white, 0, null, null, 0);
+    pushFace(buffers, "south", bounds, rect(u + dPx + wPx + dPx, v + dPx, wPx, hPx), white, 0, null, null, 0);
+    pushFace(buffers, "east", bounds, rect(u, v + dPx, dPx, hPx), white, 0, null, null, 0);
+    pushFace(buffers, "west", bounds, rect(u + dPx + wPx, v + dPx, dPx, hPx), white, 0, null, null, 0);
+    pushFace(buffers, "up", bounds, rect(u + dPx, v, wPx, dPx), white, 0, null, null, 0);
+    pushFace(buffers, "down", bounds, rect(u + dPx + wPx, v, wPx, dPx), white, 0, null, null, 0);
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.Float32BufferAttribute(buffers.positions, 3));
+    geom.setAttribute("normal", new THREE.Float32BufferAttribute(buffers.normals, 3));
+    geom.setAttribute("uv", new THREE.Float32BufferAttribute(buffers.uvs, 2));
+    geom.setAttribute("color", new THREE.Float32BufferAttribute(buffers.colors, 3));
+    geom.setIndex(buffers.indices);
+    geom.computeBoundingSphere();
+    return geom;
+  }
+
+  /// A mob built from MOB_MODELS, feet at the group origin. Cached per kind;
+  /// callers clone it, so every zombie shares the same geometry and material.
+  function mobModel(kind) {
+    const key = (kind || "").replace(/^minecraft:/, "");
+    const spec = MOB_MODELS[key];
+    if (!spec || !entitySkinMaterial(spec.skin)) return null;
+    const template = mobModelTemplates.get(key);
+    if (template) return template.clone();
+
+    const group = new THREE.Group();
+    for (const part of spec.parts) {
+      const [u, v, x, y, z, w, h, d, rot, inflate, skinName] = part;
+      const skin = (skinName && window.ENTITY_SKINS[skinName]) || window.ENTITY_SKINS[spec.skin];
+      const mat = entitySkinMaterial(skinName || spec.skin);
+      if (!skin || !mat) continue;
+      // Inflate is in skin pixels like the vanilla model, not blocks.
+      const geom = skinBoxGeometry(w, h, d, u, v, skin.w, skin.h, (inflate || 0) / 32);
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.position.set(x / 16, y / 16, z / 16);
+      if (rot) {
+        mesh.rotation.set(
+          THREE.MathUtils.degToRad(rot[0]),
+          THREE.MathUtils.degToRad(rot[1]),
+          THREE.MathUtils.degToRad(rot[2])
+        );
+      }
+      group.add(mesh);
+    }
+    if (spec.scale) group.scale.setScalar(spec.scale);
+    mobModelTemplates.set(key, group);
+    return group.clone();
+  }
+
   /// Non-player entities get a box sized roughly to the mob, feet on the
   /// ground. Cached and cloned so a snapshot rebuild reuses geometry.
   function mobMarker(kind) {
     const key = (kind || "minecraft:unknown").replace(/^minecraft:/, "");
+    if (texturesEnabled) {
+      const model = mobModel(key);
+      if (model) return model;
+    }
     const template = mobTemplates.get(key);
     if (template) return template.clone();
 
@@ -1233,6 +1464,7 @@
     });
     configureAtlas(atlasTexture);
     loadItemAtlas();
+    loadIconSources();
 
     scene = new THREE.Scene();
     scene.background = makeSkyTexture();
@@ -1316,13 +1548,17 @@
     document.getElementById("btn-reload")?.addEventListener("click", () => { lastUpdated = -1; loadSnapshot(); });
     document.getElementById("btn-cutaway")?.addEventListener("click", e => {
       cutaway = !cutaway;
-      e.currentTarget.textContent = `Cutaway: ${cutaway ? "on" : "off"}`;
+      const label = e.currentTarget.querySelector(".lbl");
+      const text = `Cutaway: ${cutaway ? "on" : "off"}`;
+      if (label) label.textContent = text; else e.currentTarget.textContent = text;
       lastUpdated = -1;
       loadSnapshot();
     });
     document.getElementById("btn-textures")?.addEventListener("click", e => {
       texturesEnabled = !texturesEnabled;
-      e.currentTarget.textContent = `Textures: ${texturesEnabled ? "on" : "off"}`;
+      const label = e.currentTarget.querySelector(".lbl");
+      const text = `Textures: ${texturesEnabled ? "on" : "off"}`;
+      if (label) label.textContent = text; else e.currentTarget.textContent = text;
       cellCache.clear();
       geometryCache.clear();
       lastUpdated = -1;
@@ -1330,7 +1566,9 @@
     });
     document.getElementById("btn-fp")?.addEventListener("click", e => {
       firstPerson = !firstPerson;
-      e.currentTarget.textContent = firstPerson ? "Third person" : "First person";
+      const label = e.currentTarget.querySelector(".lbl");
+      const text = firstPerson ? "Third person" : "First person";
+      if (label) label.textContent = text; else e.currentTarget.textContent = text;
       if (botGroup.visible || firstPerson) focusBot();
     });
     document.getElementById("btn-dig")?.addEventListener("click", startDigPick);
@@ -1600,7 +1838,8 @@
       if (kind !== "minecraft:player" && insideSolid(chunks, entity, opaque)) continue;
       const marker = kind === "minecraft:player" ? playerMarker(entity.name) : entityMarker(entity);
       marker.position.set(entity.x, entity.y, entity.z);
-      if (kind === "minecraft:player") marker.rotation.y = mcYaw(entity.yaw);
+      // Vanilla yaw 0 faces +Z (south); the box models are built facing -Z.
+      marker.rotation.y = mcYaw(entity.yaw ?? 0);
       // Picking walks up from the hit mesh to this group.
       marker.userData.entity = entity;
       marker.userData.isBot = kind === "minecraft:player" && !!bot && !!entity.name && entity.name === bot.name;
@@ -1801,10 +2040,39 @@
     if (title !== undefined) el.title = title;
   }
 
+  /// Ten vanilla hearts or drumsticks from the jar's own HUD sprites, half
+  /// icons included — the same meter the game draws above the bot's head.
+  function setMeter(el, value, base) {
+    if (!el) return;
+    if (value === null || value === undefined || Number.isNaN(Number(value))) {
+      el.replaceChildren("–");
+      el.title = "";
+      el.classList.remove("t-low");
+      return;
+    }
+    const points = Math.max(0, Math.min(20, Math.round(Number(value))));
+    el.replaceChildren();
+    const nodes = [];
+    for (let i = 0; i < 10; i++) {
+      const left = points - i * 2;
+      const state = left >= 2 ? "full" : left === 1 ? "half" : "empty";
+      const img = document.createElement("img");
+      img.src = `assets/hud/${base}_${state}.png`;
+      img.alt = "";
+      img.draggable = false;
+      nodes.push(img);
+    }
+    el.append(...nodes);
+    el.classList.toggle("t-low", points <= 6);
+    el.title = `${points} / 20`;
+  }
+
   function clearTelemetry() {
     if (t.dot) t.dot.className = "t-dot offline";
-    for (const key of ["health", "food", "mode", "pos", "sense", "slots", "job"]) {
-      setField(t[key], "–", "");
+    setMeter(t.health, null, "heart");
+    setMeter(t.food, null, "food");
+    for (const key of ["mode", "pos", "sense", "slots", "job"]) {
+      setField(t[key], "-", "");
     }
   }
 
@@ -1833,11 +2101,8 @@
       t.dot.className = "t-dot " + (state.busy ? "busy" : "online");
       t.dot.title = state.busy ? "busy" : "online";
     }
-    setField(t.health, `${Math.round(bot.health ?? 0)} / 20`);
-    setField(
-      t.food,
-      `${bot.food ?? "–"}${bot.saturation > 0 ? ` (+${Number(bot.saturation).toFixed(1)})` : ""}`,
-    );
+    setMeter(t.health, bot.health, "heart");
+    setMeter(t.food, bot.food, "food");
     setField(t.mode, `${bot.gamemode ?? "?"}${bot.instant_break ? " · instant" : ""}`);
     setField(
       t.pos,
@@ -2144,7 +2409,182 @@
     renderInventory(panel, state);
   }
 
+  // --- inventory icons ------------------------------------------------------
+  //
+  // Block items have no sprite in items.png, so the HUD draws a small
+  // isometric cube from the block's own faces. Tools, food and the rest keep
+  // their sprite crop. Every icon is rendered once and cached as a canvas.
+
+  const iconSources = { atlas: null, items: null, skins: new Map() };
+  const iconCanvases = new Map();
+  let lastInventory = null;
+
+  function loadIconSources() {
+    for (const [key, file] of [["atlas", "assets/textures.png"], ["items", "assets/items.png"]]) {
+      const img = new Image();
+      img.onload = () => {
+        iconSources[key] = img;
+        refreshInventory();
+      };
+      img.src = file;
+    }
+  }
+
+  function skinIconImage(name) {
+    const cached = iconSources.skins.get(name);
+    if (cached) return cached;
+    if (iconSources.skins.has(name)) return null; // still loading
+    const info = window.ENTITY_SKINS && window.ENTITY_SKINS[name];
+    if (!info) {
+      iconSources.skins.set(name, 0);
+      return null;
+    }
+    const img = new Image();
+    img.onload = () => {
+      iconSources.skins.set(name, img);
+      refreshInventory();
+    };
+    img.src = `assets/${info.file}`;
+    iconSources.skins.set(name, 0);
+    return null;
+  }
+
+  function refreshInventory() {
+    if (lastInventory && lastInventory.panel) {
+      renderInventory(lastInventory.panel, lastInventory.state);
+    }
+  }
+
+  /// Three visible faces of the block, preferring a full cube so a slab or
+  /// torch still gets something recognisable instead of nothing.
+  function iconFaces(model) {
+    const elements = Array.isArray(model.elements) ? model.elements : [];
+    const withAll = elements.find((el) => el.faces?.up && el.faces?.north && el.faces?.east);
+    if (withAll) return withAll.faces;
+    for (const el of elements) {
+      const f = el.faces || {};
+      const up = f.up || f.north || f.south || f.east || f.west;
+      if (!up) continue;
+      return {
+        up,
+        north: f.north || f.west || f.south || f.east || up,
+        east: f.east || f.south || f.north || f.west || up,
+      };
+    }
+    return null;
+  }
+
+  /// Map a face's unit square onto a parallelogram and shade the side faces so
+  /// the cube reads as three dimensions.
+  function paintFace(ctx, img, face, p00, p10, p01, shade) {
+    const tex = face.texture;
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.setTransform(
+      p10[0] - p00[0], p10[1] - p00[1],
+      p01[0] - p00[0], p01[1] - p00[1],
+      p00[0], p00[1]
+    );
+    ctx.drawImage(
+      img,
+      tex.u * img.width, tex.v * img.height,
+      tex.su * img.width, tex.sv * img.height,
+      0, 0, 1, 1
+    );
+    ctx.restore();
+    if (!shade) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(p00[0], p00[1]);
+    ctx.lineTo(p10[0], p10[1]);
+    ctx.lineTo(p10[0] + p01[0] - p00[0], p10[1] + p01[1] - p00[1]);
+    ctx.lineTo(p01[0], p01[1]);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(0,0,0,${shade})`;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function blockIconCanvas(id) {
+    const key = id.replace(/^minecraft:/, "");
+    const cached = iconCanvases.get(key);
+    if (cached !== undefined) return cached;
+    if (!window.BLOCK_STATES) return null;
+
+    const blockKey = resolveBlockStateKey(key) || key;
+    const model = firstVariant(window.BLOCK_STATES[blockKey])?.model;
+    const faces = model && iconFaces(model);
+    if (!faces) return null;
+    const img = model.skin ? skinIconImage(model.skin) : iconSources.atlas;
+    if (!img) return null;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 32;
+    const ctx = canvas.getContext("2d");
+
+    // A torch, door, sapling or fence is too thin for a cube icon: draw its
+    // representative (particle) tile flat, the way the hotbar would.
+    const elements = Array.isArray(model.elements) ? model.elements : [];
+    const slim = elements.length > 0 && !elements.some((el) => {
+      const sizes = [0, 1, 2].map((axis) => (el.to[axis] ?? 0) - (el.from[axis] ?? 0));
+      return Math.min(...sizes) >= 6;
+    });
+    const flat = slim && (model.textures?.particle || Object.values(model.textures || {})[0]);
+    if (flat) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        img,
+        flat.u * img.width, flat.v * img.height,
+        flat.su * img.width, flat.sv * img.height,
+        0, 0, 32, 32
+      );
+      iconCanvases.set(key, canvas);
+      return canvas;
+    }
+
+    const top = faces.up;
+    const left = faces.north || faces.up;
+    const right = faces.east || faces.up;
+    paintFace(ctx, img, top, [2, 9], [16, 2], [16, 16], 0);
+    paintFace(ctx, img, left, [2, 9], [16, 16], [2, 23], 0.22);
+    paintFace(ctx, img, right, [16, 16], [30, 9], [16, 30], 0.1);
+    iconCanvases.set(key, canvas);
+    return canvas;
+  }
+
+  function spriteIconCanvas(id) {
+    const key = `sprite:${id}`;
+    const cached = iconCanvases.get(key);
+    if (cached !== undefined) return cached;
+    const name = id.replace(/^minecraft:/, "");
+    const tex = window.ITEM_TEXTURES && window.ITEM_TEXTURES[`minecraft:${name}`];
+    if (!tex || !iconSources.items) return null;
+    const img = iconSources.items;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 32;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      img,
+      tex.u * img.width, tex.v * img.height,
+      tex.su * img.width, tex.sv * img.height,
+      0, 0, 32, 32
+    );
+    iconCanvases.set(key, canvas);
+    return canvas;
+  }
+
+  /// A block id in the viewer's states is a mini block; everything else is a
+  /// sprite if the jar has one.
+  function slotIcon(id) {
+    if (!id) return null;
+    const name = id.replace(/^minecraft:/, "");
+    const isBlock = !!(window.BLOCK_STATES && window.BLOCK_STATES[resolveBlockStateKey(name) || name]);
+    return isBlock ? blockIconCanvas(id) : spriteIconCanvas(id);
+  }
+
   function renderInventory(panel, state) {
+    lastInventory = { panel, state };
     panel.replaceChildren();
     const slots = Array.isArray(state.inventory) ? state.inventory : [];
     const total = state.slots?.total ?? 41;
@@ -2176,10 +2616,17 @@
         cell.classList.add("hotbar");
         if (slot.hotbar === selected) cell.classList.add("selected");
       }
-      const text = document.createElement("span");
-      const name = slot ? shortName(slot.item) : "";
-      text.textContent = name.length > 12 ? `${name.slice(0, 11)}…` : name;
-      cell.append(text);
+      const icon = slot ? slotIcon(slot.item) : null;
+      if (icon) {
+        icon.className = "icon";
+        cell.append(icon);
+      }
+      if (!icon) {
+        const text = document.createElement("span");
+        const name = slot ? shortName(slot.item) : "";
+        text.textContent = name.length > 12 ? `${name.slice(0, 11)}…` : name;
+        cell.append(text);
+      }
       if (slot && slot.count > 1) {
         const count = document.createElement("span");
         count.className = "n";
