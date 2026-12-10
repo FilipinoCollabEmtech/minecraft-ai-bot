@@ -85,6 +85,10 @@ const PICKUP_TICKS: usize = 8;
 /// How many times one run will walk back to the chest for an axe. The chest is
 /// the supply; this only stops a wrong chest from becoming an infinite walk.
 const MAX_AXE_RESTOCKS: u32 = 3;
+/// Leaf/log blockers to mine in one go when a trunk face is buried. Two is the
+/// common canopy depth; three leaves headroom without turning a stuck tree into
+/// an endless clearing job.
+const CLEAR_CHAIN: u32 = 3;
 
 #[derive(Debug, Default)]
 pub struct Summary {
@@ -550,14 +554,36 @@ async fn harvest(
             // Someone else got there first; the loop rescans.
             Err(MineError::AlreadyAir(_)) => {}
             // A leaf in front of the trunk is the normal case for a tree whose
-            // canopy hangs to the base. Clear it and come back to the log.
+            // canopy hangs to the base. Clear it and come back to the log. A
+            // leaf can itself sit behind another leaf, so follow the chain
+            // instead of giving up after one: a two-leaf wall is ordinary for
+            // a grown oak, and the one-shot version marked the trunk below it
+            // unreachable and left the tree standing.
             Err(MineError::Hidden {
                 blocker,
                 ref blocker_id,
                 ..
             }) if is_log(blocker_id) || is_leaf(blocker_id) => {
-                if let Err(error) = mine::block(bot, blocker).await {
-                    println!("[job] clearing {blocker} for {target}: {error}");
+                let mut next = blocker;
+                let mut cleared = false;
+                for _ in 0..CLEAR_CHAIN {
+                    match mine::block(bot, next).await {
+                        Ok(_) => {
+                            cleared = true;
+                            break;
+                        }
+                        Err(MineError::Hidden {
+                            blocker: behind,
+                            ref blocker_id,
+                            ..
+                        }) if is_log(blocker_id) || is_leaf(blocker_id) => next = behind,
+                        Err(error) => {
+                            println!("[job] clearing {next} for {target}: {error}");
+                            break;
+                        }
+                    }
+                }
+                if !cleared {
                     skipped.push(target);
                 }
             }
@@ -631,10 +657,10 @@ async fn collect_drops(
 
         // Never hand the pathfinder a cell the bot cannot occupy: a bad goal
         // does not fail fast, it retries until the walk's own timeout.
-        if !sense::standable(bot, target) {
-            println!("[job] no standable ground under {drop}; leaving that drop");
+        let Some(target) = target else {
+            println!("[job] no standable ground near {drop}; leaving that drop");
             continue;
-        }
+        };
 
         task::note(Stage::Walk, format!("pickup near {target}"));
         match legs::goto_chained(bot, target).await {
@@ -644,19 +670,40 @@ async fn collect_drops(
     }
 }
 
-/// A tile the bot can stand on near where a broken log's drop lands.
+/// A ground tile the bot can stand on near where a broken log's drop lands.
 ///
-/// Items fall, so the cell the log occupied is usually not where the drop is;
-/// the first standable cell at or below it is where a player would walk.
-fn pickup_goal(bot: &Client, drop: BlockPos) -> BlockPos {
+/// Items fall, so the cell the log occupied is usually not where the drop is.
+/// The search walks down from the log and takes the first standable tile whose
+/// floor is not leaves. The old version scanned the log's own column top-down
+/// and returned the top of a leaf block; the pathfinder then spent the rest of
+/// the job trying to climb into the canopy at 100% CPU without ever yielding.
+/// Skipping leaf floors also means a branch drop resting on the canopy is left
+/// and counted, instead of producing an unreachable walk.
+fn pickup_goal(bot: &Client, drop: BlockPos) -> Option<BlockPos> {
     let floor = drop.y.saturating_sub(TRUNK_HEIGHT);
+    const RING: [(i32, i32); 9] = [
+        (0, 0),
+        (1, 0),
+        (-1, 0),
+        (0, 1),
+        (0, -1),
+        (1, 1),
+        (1, -1),
+        (-1, 1),
+        (-1, -1),
+    ];
+
     for y in (floor..=drop.y).rev() {
-        let pos = BlockPos::new(drop.x, y, drop.z);
-        if sense::standable(bot, pos) {
-            return pos;
+        for (dx, dz) in RING {
+            let pos = BlockPos::new(drop.x + dx, y, drop.z + dz);
+            if !sense::standable(bot, pos) || is_leaf(block_at(bot, pos.down(1))) {
+                continue;
+            }
+            return Some(pos);
         }
     }
-    drop
+
+    None
 }
 
 /// Put a worn axe away and swing by hand.

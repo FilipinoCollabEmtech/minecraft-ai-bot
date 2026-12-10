@@ -40,7 +40,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use azalea::{BlockPos, Client};
+use azalea::{BlockPos, Client, prelude::*};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -692,6 +692,12 @@ async fn job_start(Path(id): Path<String>) -> Response {
 async fn job_stop(Path(id): Path<String>) -> Response {
     let running = jobs::running();
     jobs::stop();
+    // Cancelling the trip flag alone only takes effect between pathfinder
+    // attempts; a walk already executing (or one stuck expanding a bad goal)
+    // keeps the job busy until it yields. Drop the input now, like `!stop`.
+    if let Some(bot) = client() {
+        bot.force_stop_pathfinding();
+    }
     Json(json!({ "ok": true, "stopping": running.unwrap_or(id) })).into_response()
 }
 

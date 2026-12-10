@@ -246,6 +246,16 @@ pub async fn block(bot: &Client, pos: BlockPos) -> Result<Mined, MineError> {
             if block_id(bot, pos) == "unknown" {
                 return Err(MineError::Unloaded(pos));
             }
+            // The block can disappear while the dig is held: leaves decay as
+            // soon as the trunk around them is gone, and another player can
+            // break it. Raw packets do not create a client prediction, so air
+            // here is the server-fed world, not optimism. Finishing the hold
+            // and then waiting out a 20-tick settle for an event that arrived
+            // before the mark is how a leaf used to cost two full digs.
+            if is_air(&block_id(bot, pos)) {
+                println!("[dig] {pos} is already air, holding stops");
+                return Ok(Mined { pos, id });
+            }
             if started.elapsed() > MINE_TIMEOUT {
                 abort_dig(bot, pos, dir);
                 return Err(MineError::Timeout {
@@ -301,7 +311,6 @@ enum Dig {
 /// treating it as one is how a job reports trees it never cut.
 async fn settle(bot: &Client, pos: BlockPos, id: &str, mark: u64) -> Dig {
     for tick in 0..SETTLE_TICKS {
-        bot.wait_ticks(1).await;
         if let Some(update) = server::since(pos, mark) {
             task::note(Stage::Settle, format!("server said {pos} -> {}", update.id));
             return if update.id == id {
@@ -310,9 +319,18 @@ async fn settle(bot: &Client, pos: BlockPos, id: &str, mark: u64) -> Dig {
                 Dig::Broke
             };
         }
+        // The update can predate `mark` (decay, someone else's break) and be
+        // applied to the world before the swing started. The block is gone and
+        // no event will ever arrive after the mark; waiting the full settle and
+        // then retrying with double the hold is pure waste.
+        if is_air(&block_id(bot, pos)) {
+            task::note(Stage::Settle, format!("{pos} is already air"));
+            return Dig::Broke;
+        }
         if tick == 0 {
             task::note(Stage::Settle, format!("waiting on {pos}"));
         }
+        bot.wait_ticks(1).await;
     }
     Dig::Unanswered
 }

@@ -389,6 +389,21 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
     `5 trees · 9 logs · 2 replanted · 3 unreachable (stopped) · 2 not collected` with 10 oak logs
     actually carried; one of the two misses was a branch drop sitting on a leaf canopy with no
     standable tile under it.
+  - **Walk stalls (2026-12-11)** — a 15-minute run at 100 TPS ended with the bot standing still at
+    100 % CPU: `pickup_goal` scanned a drop's column from the top and returned the top of a leaf
+    block, and azalea's executor expanded that unreachable canopy node without ever yielding, so
+    neither the 20 s attempt cap nor `!stop` could run. The goal now walks down to the first
+    standable tile whose floor is not leaves, `goto_chained` refuses a non-standable goal up front,
+    and `step` polls the cancel flag while executing. `!stop` now returns the job in ~5 s instead
+    of never. The pathfinder's `min_timeout` also drops from 1 s to 100 ms: it was a full second of
+    search before every two-block reposition, which read as the bot moving late.
+  - **Dig retries (2026-12-11)** — leaves decay while a dig is held at high TPS, so the server's
+    block update can land before the dig's mark; the digger then waited out a 20-tick settle and
+    retried with double the hold for a block that was already air. `mine::block` now stops the hold
+    and `settle` returns as soon as the server-fed world shows air, and the woodcutter clears up to
+    three stacked leaf/log blockers per attempt instead of marking the trunk unreachable.
+    Validation at 100 TPS: `8 trees · 29 logs · 7 replanted · 28 deposited · 0 unreachable`, no
+    unanswered digs, post-tree pickup ~1 s.
   - **Deposit** — `full_enough` + `chest::store` verified with 31 used slots (see Phase 6).
     A nearly empty bag used to ride along until the 28-slot threshold, which left the bot
     standing in a growing farm with logs it had already cut. The idle branch now deposits any

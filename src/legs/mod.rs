@@ -53,6 +53,7 @@ enum StepOutcome {
     Arrived,
     NoPath,
     Stalled,
+    Cancelled,
 }
 
 pub fn is_busy() -> bool {
@@ -78,6 +79,15 @@ pub async fn goto_chained(bot: &Client, goal: BlockPos) -> Result<GotoReport, St
 async fn goto_inner(bot: &Client, goal: BlockPos) -> Result<GotoReport, String> {
     let started = std::time::Instant::now();
     let start = current_block(bot)?;
+
+    // Never hand the pathfinder a node the bot cannot occupy. A goal inside a
+    // canopy is not "no path": azalea's executor can spend minutes expanding it
+    // without ever yielding, so the 20 s attempt cap and `!stop` cannot run.
+    // The pickup goal used to return the top of a leaf block for a drop under a
+    // tree, which wedged a whole woodcutter run at 100% CPU.
+    if !sense::standable(bot, goal) {
+        return Err(format!("{goal} is not a standable tile (at {start})"));
+    }
 
     let waypoints = bubble::waypoints(start, goal);
     if waypoints.is_empty() {
@@ -113,6 +123,7 @@ async fn goto_inner(bot: &Client, goal: BlockPos) -> Result<GotoReport, String> 
 
             match step(bot, *waypoint).await {
                 StepOutcome::Arrived => break,
+                StepOutcome::Cancelled => return Err("stopped".to_owned()),
                 StepOutcome::NoPath => {
                     let at = current_block(bot).unwrap_or(start);
                     return Err(format!("no path to {waypoint} (at {at})"));
@@ -152,13 +163,30 @@ async fn step(bot: &Client, goal: BlockPos) -> StepOutcome {
         PathfinderOpts::new()
             .successors_fn(moves::successors)
             .allow_mining(true)
-            .min_timeout(PathfinderTimeout::Time(Duration::from_secs(1)))
+            // The search used to insist on a full second before answering any
+            // short hop. A woodcutter repositions every few blocks, so that was
+            // a visible pause before every step; A* almost always has the
+            // optimal path long before 100 ms.
+            .min_timeout(PathfinderTimeout::Time(Duration::from_millis(100)))
             .max_timeout(PathfinderTimeout::Time(Duration::from_secs(5))),
     );
     tokio::pin!(goto);
 
     let watchdog = unstick::watch_stall(bot.clone());
     tokio::pin!(watchdog);
+
+    // `!stop` must interrupt a walk while it is running, not after the next
+    // attempt. Polled rather than an atomic await because the flag is a plain
+    // static; 100 ms is below the tick a player notices.
+    let cancel = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if CANCEL.load(Ordering::SeqCst) {
+                return;
+            }
+        }
+    };
+    tokio::pin!(cancel);
 
     // A hard cap on one attempt. The executor can sit in a replan/execute loop
     // that never resolves and never looks stalled (each replan briefly clears
@@ -168,6 +196,11 @@ async fn step(bot: &Client, goal: BlockPos) -> StepOutcome {
 
     tokio::select! {
         _ = &mut goto => {}
+        _ = &mut cancel => {
+            bot.force_stop_pathfinding();
+            (&mut goto).await;
+            return StepOutcome::Cancelled;
+        }
         _ = &mut watchdog => {
             bot.force_stop_pathfinding();
             // Let the cancelled goto unwind so the next one starts clean.
