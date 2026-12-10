@@ -2497,15 +2497,17 @@
         if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(() => {});
       }));
       if (isContainerName(pick.name)) {
-        const open = !inventory.hidden;
-        actions.append(actionButton(open ? "Hide contents" : "Contents", "primary", () => {
+        const button = actionButton("Contents", "primary", () => {
           if (!inventory.hidden) {
             inventory.hidden = true;
+            button.textContent = "Contents";
             return;
           }
           inventory.hidden = false;
+          button.textContent = "Hide contents";
           loadContainer(inventory, pick.cell);
-        }));
+        });
+        actions.append(button);
       }
     } else {
       const entity = pick.entity;
@@ -2605,6 +2607,9 @@
     try {
       const response = await fetch(`${API}/container?x=${x}&y=${y}&z=${z}`, {
         cache: "no-store",
+        // Opening can wait on a server round trip; do not leave the card on
+        // "reading…" forever if the connection stalls.
+        signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined,
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
