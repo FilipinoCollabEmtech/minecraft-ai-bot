@@ -1160,6 +1160,83 @@
       scale: 0.62,
       parts: [[0, 0, 0, 8, 0, 16, 16, 16]],
     },
+    // Bats are tiny (about half a block); the ears and both wing sections are
+    // flat, zero-thickness planes in the vanilla mesh.
+    bat: {
+      skin: "bat",
+      parts: [
+        [0, 7, 0, 8.5, 0, 4, 3, 2],
+        [1, 15, -2.5, 10.5, 0, 3, 5, 0],
+        [8, 15, 2.5, 10.5, 0, 3, 5, 0],
+        [0, 0, 0, 4.5, 0, 3, 5, 2],
+        [16, 16, 0, 1, 0, 3, 2, 0],
+        [12, 0, -2.5, 5.5, 0, 2, 7, 0],
+        [16, 0, -6.5, 5, 0, 6, 8, 0],
+        [12, 7, 2.5, 5.5, 0, 2, 7, 0],
+        [16, 8, 6.5, 5, 0, 6, 8, 0],
+      ],
+    },
+    // The squid's eight tentacles hang from the body; lift the whole model so
+    // the tips rest on the ground instead of sinking into it.
+    squid: {
+      skin: "squid",
+      parts: [
+        [0, 0, 0, 26, 0, 12, 16, 12],
+        [48, 0, 5, 19, 0, 2, 18, 2],
+        [48, 0, 3.5355, 19, 3.5355, 2, 18, 2],
+        [48, 0, 0, 19, 5, 2, 18, 2],
+        [48, 0, -3.5355, 19, 3.5355, 2, 18, 2],
+        [48, 0, -5, 19, 0, 2, 18, 2],
+        [48, 0, -3.5355, 19, -3.5355, 2, 18, 2],
+        [48, 0, 0, 19, -5, 2, 18, 2],
+        [48, 0, 3.5355, 19, -3.5355, 2, 18, 2],
+      ],
+    },
+    glow_squid: {
+      skin: "glow_squid",
+      parts: [
+        [0, 0, 0, 26, 0, 12, 16, 12],
+        [48, 0, 5, 19, 0, 2, 18, 2],
+        [48, 0, 3.5355, 19, 3.5355, 2, 18, 2],
+        [48, 0, 0, 19, 5, 2, 18, 2],
+        [48, 0, -3.5355, 19, 3.5355, 2, 18, 2],
+        [48, 0, -5, 19, 0, 2, 18, 2],
+        [48, 0, -3.5355, 19, -3.5355, 2, 18, 2],
+        [48, 0, 0, 19, -5, 2, 18, 2],
+        [48, 0, 3.5355, 19, -3.5355, 2, 18, 2],
+      ],
+    },
+    // Fish lie on their side in vanilla when out of water; keep the upright
+    // swimming pose here so a cod on land still reads as a fish.
+    cod: {
+      skin: "cod",
+      parts: [
+        [11, 0, 0, 2, -1.5, 2, 4, 3],
+        [0, 0, 0, 2.5, -3.5, 2, 3, 1],
+        [0, 0, 0, 2, 3.5, 2, 4, 7],
+        [22, 4, 2, 1, 0, 2, 0, 2, [0, 0, -45]],
+        [22, 1, -2, 1, 0, 2, 0, 2, [0, 0, 45]],
+        [20, -6, 0, 4.5, 2, 0, 1, 6],
+        [22, 3, 0, 2, 9, 0, 4, 4],
+      ],
+    },
+    // The 26.3 nautilus is a shell with a fleshy head poking out the front.
+    // Its mesh is authored facing +Z (unlike the other mobs), so the whole
+    // group gets a 180 degree base rotation before the entity yaw.
+    nautilus: {
+      skin: "nautilus",
+      yawOffset: 180,
+      parts: [
+        [0, 0, 0, 13, 0, 14, 10, 16],
+        [0, 26, 0, 4, 2, 14, 8, 20],
+        [48, 26, 0, 4, 5, 14, 8, 0],
+        [0, 54, 0, 4, 10.3, 10, 8, 14],
+        [0, 76, 0, 4, 13.3, 10, 8, 0],
+        [54, 62, 0, 2, 15.3, 10, 4, 4],
+        [54, 54, 0, 6, 15.3, 10, 4, 4],
+        [54, 70, 0, 4, 15.3, 6, 4, 4],
+      ],
+    },
   };
 
   const entityMaterials = new Map();
@@ -1230,6 +1307,13 @@
     if (template) return template.clone();
 
     const group = new THREE.Group();
+    // Most meshes are authored facing -Z (so the entity yaw applies directly);
+    // a model built the other way gets a fixed half turn inside the wrapper.
+    const body = spec.yawOffset ? new THREE.Group() : group;
+    if (spec.yawOffset) {
+      body.rotation.y = THREE.MathUtils.degToRad(spec.yawOffset);
+      group.add(body);
+    }
     for (const part of spec.parts) {
       const [u, v, x, y, z, w, h, d, rot, inflate, skinName] = part;
       const skin = (skinName && window.ENTITY_SKINS[skinName]) || window.ENTITY_SKINS[spec.skin];
@@ -1246,7 +1330,7 @@
           THREE.MathUtils.degToRad(rot[2])
         );
       }
-      group.add(mesh);
+      body.add(mesh);
     }
     if (spec.scale) group.scale.setScalar(spec.scale);
     mobModelTemplates.set(key, group);

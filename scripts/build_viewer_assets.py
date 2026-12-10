@@ -269,6 +269,8 @@ ENTITY_SKINS = OrderedDict([
     ("glow_squid", "squid/glow_squid.png"),
     ("dolphin", "dolphin/dolphin.png"),
     ("bat", "bat/bat.png"),
+    ("cod", "fish/cod.png"),
+    ("nautilus", "nautilus/nautilus.png"),
     ("chest_normal", "chest/normal.png"),
     ("chest_trapped", "chest/trapped.png"),
     ("chest_ender", "chest/ender.png"),

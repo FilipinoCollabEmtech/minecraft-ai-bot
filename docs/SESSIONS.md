@@ -430,3 +430,27 @@ cow/pig/sheep/chicken/skeleton/spider/slime shapes),
 closed chest block in the old diorama, inventory of 18 ids with every cell showing an
 icon and no text fallback, telemetry 13/20 hearts + 7/20 dimmed food. `node --check`
 clean on `viewer/viewer.js`, `viewer/assets/entities.js` and the edited scripts.
+
+### 23:15 A - bat, squid, glow squid, cod and nautilus models
+
+Viewer-only follow-up to the 22:30 entry; owner overlap is `viewer/**` (B) and
+`scripts/**` (A). No `src/**`, `Cargo.*`, `config.json` or `ui/**` changes.
+
+- `scripts/build_viewer_assets.py`: `ENTITY_SKINS` gains `cod` (`fish/cod.png`)
+  and `nautilus` (`nautilus/nautilus.png`), so the bake now writes 21 skins.
+- `viewer/viewer.js`: `MOB_MODELS` gains the five remaining kinds that appear in
+  the live snapshot. Box positions/UVs come from the 26.3 `createBodyLayer()`
+  meshes (BatModel, SquidModel, CodModel, NautilusModel), converted from vanilla
+  model space (+Y down, ground at y=24) to viewer pixels. Squid/glow squid use
+  the same eight-tentacle body; cod keeps the upright swimming pose (vanilla
+  rolls it on land); the nautilus shell/body/mouth is a 180-degree base turn
+  because its mesh is authored facing +Z, so `mobModel()` now supports
+  `yawOffset` via an inner group that the entity yaw does not overwrite.
+- `viewer/README.md` and `docs/PLAN.md`: mob lists and skin count updated.
+
+Verified on the `:6790` fixture: close-ups of nautilus (face and shell), squid
+and glow squid (body + tentacles, no ground clipping), bat (ears/wings) and cod
+(fins). Live viewer at `:6767` still loads the last snapshot and serves the new
+`entities.js`/PNGs; the game server itself is offline ("Server offline"), so the
+live mobs could not be re-checked. `node --check` clean on `viewer/viewer.js`
+and `viewer/assets/entities.js`.

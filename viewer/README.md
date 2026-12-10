@@ -100,14 +100,16 @@ for players, the tab-list name. Other players render as a Steve rig with a
 name tag; experience orbs render small and gold.
 
 The common mobs (zombie, drowned, enderman, skeleton, creeper, spider, cow, pig,
-sheep, chicken, slime) are hand-built from the vanilla box layout and textured with
-the entity skins in `assets/entities/`; each part's face UVs come from the packed
-skin rect
+sheep, chicken, slime, bat, squid, glow squid, cod, nautilus) are hand-built from
+the vanilla box layout and textured with the entity skins in `assets/entities/`;
+each part's face UVs come from the packed skin rect
 (`u + depth`, `v + depth`, …) at the skin's real size. The group is rotated by
 the entity's yaw, so a mob faces the way the bot sees it. Sheep draw a second,
 slightly inflated layer from `sheep_wool.png`; its head box is 6×6×6 so the face
-pokes out of the fleece. Slime's gel is translucent instead of alpha-tested.
-Mobs without a model (bat, squid, dolphin, …) keep the coloured box.
+pokes out of the fleece. Slime's gel is translucent instead of alpha-tested. Cod
+stay upright even on land (vanilla rolls them on their side out of water) and the
+nautilus mesh (authored facing +Z) gets a 180° base turn so its mouth leads. Mobs
+without a model (dolphin, …) keep the coloured box.
 
 Dropped items carry their item id, which the bot reads from the entity's
 metadata. An id that is also a block state (a log, a torch, cobblestone) draws
