@@ -304,10 +304,6 @@
 
   function tintFor(name, tintIndex) {
     const k = name.replace(/^minecraft:/, "");
-    if (k === "red_poplar_leaves") return 0xd9563b;
-    if (k === "orange_poplar_leaves") return 0xe8862e;
-    if (k === "yellow_poplar_leaves") return 0xebc934;
-    if (k === "red_shrub") return 0xc94a38;
     if (tintIndex === undefined || tintIndex === null) return 0xffffff;
     if (k === "cherry_leaves") return 0xffffff;
     if (k === "pale_oak_leaves") return 0xdce6d8;
@@ -336,18 +332,12 @@
     const bs = window.BLOCK_STATES;
     if (!bs) return null;
     if (bs[rawKey]) return rawKey;
-    if (rawKey.includes("poplar_leaves")) return "oak_leaves";
-    if (rawKey === "poplar_log" || rawKey === "stripped_poplar_log" || rawKey === "poplar_wood" || rawKey === "stripped_poplar_wood") return "birch_log";
-    if (rawKey.startsWith("poplar_")) return rawKey.replace("poplar_", "birch_");
-    if (rawKey === "potted_poplar_sapling") return "potted_birch_sapling";
-    if (rawKey === "red_shrub") return "fern";
-    if (rawKey === "shelf_mushroom") return "brown_mushroom";
+    // Safety net for a block from a future server release: approximate the
+    // shaped variants with the plain block until the atlas is regenerated.
     if (rawKey.endsWith("_wool_stairs")) return rawKey.replace("_stairs", "");
     if (rawKey.endsWith("_wool_slab")) return rawKey.replace("_slab", "");
     if (rawKey.endsWith("_concrete_stairs")) return rawKey.replace("_stairs", "");
     if (rawKey.endsWith("_concrete_slab")) return rawKey.replace("_slab", "");
-    if (rawKey === "straw_bed") return "yellow_bed";
-    if (rawKey.includes("sulfur")) return "sandstone";
     return null;
   }
 

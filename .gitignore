@@ -28,6 +28,7 @@ Polygate.exe
 # Temp
 *.tmp
 *.log
+__pycache__/
 
 # Viewer generated
 viewer/world_state.js

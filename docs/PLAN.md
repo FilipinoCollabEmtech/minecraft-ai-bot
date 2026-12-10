@@ -630,3 +630,15 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   now checks the inventory for oak logs and walks them to the dropoff chest before its first
   `IDLE_POLL` sleep. Live: `deposited 13 logs while waiting`, inventory went 13 to 0, and the
   summary still counts every trip in `deposited`.
+- **Viewer assets rebuilt for 26.3** - the atlas and `blockStates.js` were baked for 1.21.4, so
+  the 120 blocks the server actually has but they did not (poplar, cinnabar, sulfur, coloured
+  wool and concrete stairs/slabs, `straw_bed`, `shelf_mushroom`, `red_shrub`) rendered as flat
+  colour and `viewer.js` guessed replacements for them. `scripts/build_viewer_assets.py` now
+  derives both files from the release's own client jar: 1,288 blockstates, 961 textures, a
+  64x16 tile atlas, one representative state per block, parent chains resolved, per-face UVs
+  baked into the tile, frame 0 of animated textures. Invisible blocks get no geometry (they had
+  been punching rectangular holes in the floor through the opaque mask) and block entities
+  without elements keep their `particle` texture so the box fallback is the right colour.
+  Importer checks: every UV rect inside its tile, no missing texture references, 10,513 faces,
+  0 degenerate. The poplar/sulfur/wool/concrete/straw-bed fallbacks and the poplar/red-shrub
+  tints are gone from `viewer.js`; only the future-version stairs/slab safety net is left.
