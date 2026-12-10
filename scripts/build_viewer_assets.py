@@ -254,6 +254,8 @@ CHEST_SKINS = OrderedDict(
 # `entities.js` exposes; the chests share the same folder.
 ENTITY_SKINS = OrderedDict([
     ("zombie", "zombie/zombie.png"),
+    ("drowned", "zombie/drowned.png"),
+    ("enderman", "enderman/enderman.png"),
     ("skeleton", "skeleton/skeleton.png"),
     ("creeper", "creeper/creeper.png"),
     ("spider", "spider/spider.png"),

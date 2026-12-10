@@ -654,15 +654,16 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   icons, log and cobblestone as mini blocks, picking and Inspect resolve all of them.
 - **Mobs, chests and the HUD draw jar assets too** - entity boxes were tinted cubes and
   chests were missing from the jar's block models entirely (`builtin/entity` has no
-  elements). `bake_entity_skins()` now copies 17 skins into `viewer/assets/entities/` and
-  writes `entities.js` with each file's pixel size, and `viewer.js` builds zombie, skeleton,
-  creeper, spider, cow, pig, sheep (+ wool layer), chicken and slime from the vanilla box
-  layout, reusing `pushFace` with packed-skin UVs and rotating by the entity's yaw. Chests,
+  elements). `bake_entity_skins()` now copies 19 skins into `viewer/assets/entities/` and
+  writes `entities.js` with each file's pixel size, and `viewer.js` builds zombie, drowned,
+  enderman, skeleton, creeper, spider, cow, pig, sheep (+ wool layer), chicken and slime from
+  the vanilla box layout, reusing `pushFace` with packed-skin UVs and rotating by the entity's
+  yaw. Chests,
   trapped chests and ender chests get two-element models from `bake()` whose UVs are in skin
   pixels and whose model carries `skin`; `materialsFor` routes those to the chest PNG.
   `bake_hud_icons()` refreshes the health/food sprites from 26.3. The telemetry card now
   draws ten real hearts and drumsticks instead of a number, and every inventory cell draws
   a 32x32 icon: isometric block cubes painted from the model's up/north/east faces (thin
   models use their particle tile flat) or the `items.png` sprite. Fixture screenshots: all
-  nine mobs recognisable at yaw 0, closed chest beside them, 18-slot inventory with no text
+  eleven mobs recognisable at yaw 0, closed chest beside them, 18-slot inventory with no text
   fallbacks, HUD 13/20 hearts and 7/20 food.

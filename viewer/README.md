@@ -99,9 +99,10 @@ Every entity within 64 blocks of the bot is exported with its kind, position and
 for players, the tab-list name. Other players render as a Steve rig with a
 name tag; experience orbs render small and gold.
 
-The common mobs (zombie, skeleton, creeper, spider, cow, pig, sheep, chicken,
-slime) are hand-built from the vanilla box layout and textured with the entity
-skins in `assets/entities/`; each part's face UVs come from the packed skin rect
+The common mobs (zombie, drowned, enderman, skeleton, creeper, spider, cow, pig,
+sheep, chicken, slime) are hand-built from the vanilla box layout and textured with
+the entity skins in `assets/entities/`; each part's face UVs come from the packed
+skin rect
 (`u + depth`, `v + depth`, …) at the skin's real size. The group is rotated by
 the entity's yaw, so a mob faces the way the bot sees it. Sheep draw a second,
 slightly inflated layer from `sheep_wool.png`; its head box is 6×6×6 so the face

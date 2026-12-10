@@ -410,21 +410,23 @@ Viewer work only; no `src/**`, `Cargo.*` or `config.json` changes. Owner overlap
 HUD rewrite) and `viewer/README.md` (assets/entities sections). B's `ui/**` tree is left
 untouched for A to commit as a separate commit.
 
-- `scripts/build_viewer_assets.py`: `bake_entity_skins()` copies 17 entity skins at native
+- `scripts/build_viewer_assets.py`: `bake_entity_skins()` copies 19 entity skins at native
   size to `viewer/assets/entities/` and writes `entities.js` (`window.ENTITY_SKINS` with
   file+w+h); `bake_hud_icons()` copies the 26.3 hearts/drumsticks; `bake()` emits hand-built
   two-element chest models (UVs in skin pixels, model marked `skin`) for `chest`,
   `trapped_chest`, `ender_chest`.
-- `viewer/viewer.js`: `MOB_MODELS` + `skinBoxGeometry`/`mobModel` for zombie, skeleton,
-  creeper, spider, cow, pig, sheep (+wool, 6x6x6 fur head so the face shows), chicken,
-  slime (translucent); all entities rotate by yaw. `materialsFor` sends `skin` models to
-  `entitySkinMaterial`. Inventory cells draw cached 32x32 icons (iso block cube or item
-  sprite, flat particle tile for thin models). Telemetry health/food are 10-icon meters.
+- `viewer/viewer.js`: `MOB_MODELS` + `skinBoxGeometry`/`mobModel` for zombie, drowned,
+  enderman, skeleton, creeper, spider, cow, pig, sheep (+wool, 6x6x6 fur head so the face
+  shows), chicken, slime (translucent); all entities rotate by yaw. `materialsFor` sends
+  `skin` models to `entitySkinMaterial`. Inventory cells draw cached 32x32 icons (iso block
+  cube or item sprite, flat particle tile for thin models). Telemetry health/food are
+  10-icon meters.
 - `viewer/index.html`: loads `assets/entities.js`, meter markup/CSS, `.inv-slot .icon`.
 - `viewer/README.md`: documents entities/HUD assets, chest baking and inventory icons.
 
-Verified on the fixture world served at `:6790`: solo screenshots of all nine mobs at
-yaw 0 (zombie face, creeper face, cow/pig/sheep/chicken/skeleton/spider/slime shapes),
+Verified on the fixture world served at `:6790`: solo screenshots of all eleven mobs at
+yaw 0 (zombie/drowned faces, enderman height and eyes, creeper face,
+cow/pig/sheep/chicken/skeleton/spider/slime shapes),
 closed chest block in the old diorama, inventory of 18 ids with every cell showing an
 icon and no text fallback, telemetry 13/20 hearts + 7/20 dimmed food. `node --check`
 clean on `viewer/viewer.js`, `viewer/assets/entities.js` and the edited scripts.
