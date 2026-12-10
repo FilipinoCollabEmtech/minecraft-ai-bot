@@ -231,9 +231,9 @@
   #insp-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px/1.2 var(--mono); letter-spacing: .04em; color: var(--text); }
   #insp-close { padding: 2px 7px; border-radius: 7px; line-height: 1.2; }
   #insp-body { padding: 9px 12px 10px; display: flex; flex-direction: column; gap: 3px; }
-  #insp-body .row { display: flex; justify-content: space-between; gap: 10px; font: 10.5px/1.55 var(--mono); }
-  #insp-body .row span { color: var(--muted-2); }
-  #insp-body .row b { font-weight: 500; color: var(--text); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #insp-body .row, #insp-inventory .row { display: flex; justify-content: space-between; gap: 10px; font: 10.5px/1.55 var(--mono); }
+  #insp-body .row span, #insp-inventory .row span { color: var(--muted-2); }
+  #insp-body .row b, #insp-inventory .row b { font-weight: 500; color: var(--text); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #insp-actions { display: flex; gap: 6px; padding: 0 12px 10px; flex-wrap: wrap; }
   #insp-actions button { padding: 5px 9px; border-radius: 7px; font-size: 10.5px; }
   #insp-inventory { border-top: 1px solid var(--line); padding: 9px 10px 10px; }

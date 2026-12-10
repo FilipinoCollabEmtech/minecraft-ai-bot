@@ -229,6 +229,31 @@
     return chunks;
   }
 
+  /// Palette entries are whole block states (`{id, props}`) since the exporter
+  /// started keeping facing and friends; older snapshots and the fixture write
+  /// bare id strings. Every read goes through these two helpers.
+  function paletteId(entry) {
+    if (typeof entry === "string") return entry;
+    return entry?.id || "unknown";
+  }
+
+  function paletteProps(entry) {
+    return entry && typeof entry === "object" ? entry.props || null : null;
+  }
+
+  /// Degrees to turn a block model whose front is +Z onto its `facing` state.
+  /// Only chests are turned today: their texture has a latch on one side, so
+  /// the default model would show it on the back half the time.
+  function stateYaw(name, props) {
+    if (!props || !String(name).includes("chest")) return 0;
+    switch (props.facing) {
+      case "north": return 180;
+      case "east": return -90;
+      case "west": return 90;
+      default: return 0;
+    }
+  }
+
   function idAt(chunks, x, y, z) {
     const chunk = chunks.get(chunkKey(x >> 4, z >> 4));
     if (!chunk) return 0;
@@ -586,9 +611,9 @@
     );
   }
 
-  function geometryFor(name, mask = 0) {
+  function geometryFor(name, mask = 0, yaw = 0) {
     if (!texturesEnabled || !window.BLOCK_STATES) return boxGeometry;
-    const cacheKey = mask ? `${name}#${mask}` : name;
+    const cacheKey = `${mask ? `${name}#${mask}` : name}${yaw ? `#y${yaw}` : ""}`;
     if (geometryCache.has(cacheKey)) return geometryCache.get(cacheKey);
 
     const rawKey = name.replace(/^minecraft:/, "");
@@ -601,7 +626,11 @@
     }
 
     const buffers = { positions: [], normals: [], uvs: [], colors: [], indices: [] };
-    const variantRot = (variant.x || variant.y) ? { x: variant.x || 0, y: variant.y || 0 } : null;
+    // Chests keep their `facing` on the block state, not in a variant, so the
+    // caller passes the yaw the model needs here. Both turns add up.
+    const variantRot = (variant.x || variant.y || yaw)
+      ? { x: variant.x || 0, y: (variant.y || 0) + yaw }
+      : null;
     // A block-entity model points at its own skin instead of the block atlas,
     // so its UVs are already final and must not be remapped into a tile.
     const remapUV = model.skin ? (tex) => tex : (atlasUV ? atlasUV : (tex) => tex);
@@ -1844,7 +1873,7 @@
     const opaque = new Uint8Array(palette.length);
     const selfCull = new Uint8Array(palette.length);
     for (let i = 1; i < palette.length; i++) {
-      const name = palette[i];
+      const name = paletteId(palette[i]);
       if (isAirName(name)) continue;
       if (isTranslucentBlock(name) || isSelfCulling(name)) {
         selfCull[i] = 1;
@@ -1876,7 +1905,7 @@
         for (let i = 0; i < blocks.length; i += 2) {
           const idx = decodeBase36(blocks[i]) * 36 + decodeBase36(blocks[i + 1]);
           if (idx === 0 || idx >= palette.length) continue;
-          if (isAirName(palette[idx])) continue;
+          if (isAirName(paletteId(palette[idx]))) continue;
           const local = i >> 1;
           const worldX = chunk.x * 16 + (local & 15);
           const worldZ = chunk.z * 16 + (local >> 4);
@@ -1888,7 +1917,16 @@
           const key = (idx << 6) | mask;
           let entry = instances.get(key);
           if (!entry) {
-            entry = { name: palette[idx], mask, data: [], cells: [], count: 0 };
+            const name = paletteId(palette[idx]);
+            const props = paletteProps(palette[idx]);
+            entry = {
+              name,
+              mask,
+              yaw: stateYaw(name, props),
+              data: [],
+              cells: [],
+              count: 0,
+            };
             instances.set(key, entry);
           }
           // Column-major translation, written straight into the instance
@@ -1920,7 +1958,7 @@
     );
 
     for (const entry of ordered) {
-      const geom = geometryFor(entry.name, entry.mask);
+      const geom = geometryFor(entry.name, entry.mask, entry.yaw);
       if (geom === emptyGeometry) continue;
       const mat = materialsFor(entry.name, geom);
       const mesh = new THREE.InstancedMesh(geom, mat, entry.count);
@@ -2235,6 +2273,19 @@
 
   const shortName = (id) => String(id || "unknown").replace(/^minecraft:/, "").replace(/_/g, " ");
 
+  /// Blocks whose contents the bot can read through `/container`. The API has
+  /// the same list; keeping it here just decides whether the card offers the
+  /// button at all.
+  const CONTAINER_IDS = new Set([
+    "chest", "trapped_chest", "ender_chest", "barrel", "dispenser", "dropper",
+    "hopper", "furnace", "blast_furnace", "smoker", "brewing_stand", "beacon",
+    "crafter",
+  ]);
+  function isContainerName(name) {
+    const key = String(name || "").replace(/^minecraft:/, "");
+    return CONTAINER_IDS.has(key) || key.endsWith("shulker_box");
+  }
+
   function setInspectMode(on) {
     inspectMode = !!on;
     if (inspectMode && digPicking) stopDigPick();
@@ -2340,10 +2391,12 @@
     const y = cells[at + 1];
     const z = cells[at + 2];
     const id = lastChunks ? idAt(lastChunks, x, y, z) : 0;
+    const paletteEntry = lastPalette ? lastPalette[id] : null;
     return {
       type: "block",
       cell: [x, y, z],
-      name: (lastPalette && lastPalette[id]) || "unknown",
+      name: paletteId(paletteEntry),
+      props: paletteProps(paletteEntry),
       distance: blockHit.distance,
     };
   }
@@ -2419,17 +2472,41 @@
 
     if (pick.type === "block") {
       const [x, y, z] = pick.cell;
+      // Distance to the bot, not to the orbiting camera: the camera can be 13
+      // blocks out while the bot is standing next to the block.
+      const distance = lastBot
+        ? Math.hypot(x + 0.5 - lastBot.x, y + 0.5 - lastBot.y, z + 0.5 - lastBot.z)
+        : pick.distance;
       title.textContent = shortName(pick.name);
       body.append(
         row("id", "id", pick.name),
         row("pos", "position", `${x} ${y} ${z}`),
         row("chunk", "chunk", `${x >> 4}, ${z >> 4}`),
-        row("distance", "distance", `${pick.distance.toFixed(1)} m`)
+        row("distance", "distance", `${distance.toFixed(1)} m`)
       );
+      // Jade-style state rows: one line per property the exporter recorded,
+      // sorted so the card does not jump around between snapshots.
+      const props = pick.props || null;
+      if (props && Object.keys(props).length) {
+        for (const key of Object.keys(props).sort()) {
+          body.append(row(`state-${key}`, key, String(props[key])));
+        }
+      }
       actions.append(actionButton("Copy coords", "", () => {
         const text = `${x} ${y} ${z}`;
         if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(() => {});
       }));
+      if (isContainerName(pick.name)) {
+        const open = !inventory.hidden;
+        actions.append(actionButton(open ? "Hide contents" : "Contents", "primary", () => {
+          if (!inventory.hidden) {
+            inventory.hidden = true;
+            return;
+          }
+          inventory.hidden = false;
+          loadContainer(inventory, pick.cell);
+        }));
+      }
     } else {
       const entity = pick.entity;
       const live = pick.isBot && lastBot ? lastBot : null;
@@ -2513,6 +2590,76 @@
       return;
     }
     renderInventory(panel, state);
+  }
+
+  // --- container contents ---------------------------------------------------
+  //
+  // A chest's slots only exist on the server, so the bot opens it for a couple
+  // of ticks, copies the container half of the menu and closes it again. The
+  // card never draws stale contents: every open re-reads, and any job or walk
+  // in progress makes the API refuse rather than steal the bot's menu.
+
+  async function loadContainer(panel, cell) {
+    const [x, y, z] = cell;
+    panel.replaceChildren(row("", "contents", "reading…"));
+    try {
+      const response = await fetch(`${API}/container?x=${x}&y=${y}&z=${z}`, {
+        cache: "no-store",
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
+      renderContainer(panel, data, cell);
+    } catch (error) {
+      panel.replaceChildren(row("", "contents", `unavailable: ${error.message}`));
+    }
+  }
+
+  function renderContainer(panel, data, cell) {
+    panel.replaceChildren();
+    const slots = Array.isArray(data.slots) ? data.slots : [];
+    const size = Number.isFinite(data.size) && data.size > 0 ? data.size : 27;
+    // Chests and barrels are 9 wide; a hopper is 5 and a furnace is 3. Anything
+    // that does not divide into rows of 9 keeps a 9-wide grid.
+    const cols = size === 5 ? 5 : size > 9 && size % 9 === 0 ? 9 : Math.min(9, size);
+
+    const head = document.createElement("div");
+    head.className = "inv-head";
+    const label = document.createElement("span");
+    label.textContent = `${shortName(data.id || "container")} · ${slots.length} / ${size}`;
+    const refresh = actionButton("refresh", "", () => loadContainer(panel, cell));
+    refresh.style.padding = "2px 7px";
+    head.append(label, refresh);
+    panel.append(head);
+
+    const grid = document.createElement("div");
+    grid.className = "inv-grid";
+    grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+    const bySlot = new Map(slots.map((slot) => [slot.slot, slot]));
+    for (let index = 0; index < size; index++) {
+      const slot = bySlot.get(index);
+      const box = document.createElement("div");
+      box.className = "inv-slot";
+      if (!slot) box.classList.add("empty");
+      const icon = slot ? slotIcon(slot.item) : null;
+      if (icon) {
+        icon.className = "icon";
+        box.append(icon);
+      } else {
+        const text = document.createElement("span");
+        const name = slot ? shortName(slot.item) : "";
+        text.textContent = name.length > 12 ? `${name.slice(0, 11)}…` : name;
+        box.append(text);
+      }
+      if (slot && slot.count > 1) {
+        const count = document.createElement("span");
+        count.className = "n";
+        count.textContent = slot.count;
+        box.append(count);
+      }
+      if (slot) box.title = `${slot.item} ×${slot.count} · slot ${slot.slot}`;
+      grid.append(box);
+    }
+    panel.append(grid);
   }
 
   // --- inventory icons ------------------------------------------------------
@@ -2682,11 +2829,22 @@
 
   /// A block id in the viewer's states is a mini block; everything else is a
   /// sprite if the jar has one.
+  ///
+  /// The icon bitmaps are cached, but a `<canvas>` node can only be in one grid
+  /// cell at a time, so each call gets its own canvas painted from the cache.
+  /// Returning the cached node directly made every stack of the same item show
+  /// its icon only in the last cell.
   function slotIcon(id) {
     if (!id) return null;
     const name = id.replace(/^minecraft:/, "");
     const isBlock = !!(window.BLOCK_STATES && window.BLOCK_STATES[resolveBlockStateKey(name) || name]);
-    return isBlock ? blockIconCanvas(id) : spriteIconCanvas(id);
+    const source = isBlock ? blockIconCanvas(id) : spriteIconCanvas(id);
+    if (!source) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = source.width;
+    canvas.height = source.height;
+    canvas.getContext("2d").drawImage(source, 0, 0);
+    return canvas;
   }
 
   function renderInventory(panel, state) {

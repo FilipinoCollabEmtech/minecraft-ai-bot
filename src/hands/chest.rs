@@ -11,6 +11,7 @@ use azalea::{
     inventory::Menu,
     registry::item::ItemStack,
 };
+use serde_json::{Value, json};
 
 use super::approach;
 
@@ -123,6 +124,54 @@ async fn store_open(
 async fn close(bot: &Client, handle: azalea::container::ContainerHandle) {
     handle.close();
     bot.wait_ticks(CLICK_TICKS).await;
+}
+
+/// Read what a container holds, without clicking a single slot.
+///
+/// Opening is the only way a client can see another inventory, so this is a
+/// read-only exception to the "open, move, close" flow above: open, copy the
+/// menu's container half, close. The caller must make sure the bot is not in a
+/// job or walking first — see the `/container` handler.
+pub async fn read(bot: &Client, chest: BlockPos) -> Result<Value, String> {
+    let handle = bot
+        .open_container_at(chest)
+        .await
+        .map_err(|error| format!("open {chest}: {error}"))?
+        .ok_or_else(|| format!("{chest} did not open (not a container, or out of reach)"))?;
+
+    let result = read_open(&handle);
+    close(bot, handle).await;
+    result
+}
+
+fn read_open(handle: &azalea::container::ContainerHandle) -> Result<Value, String> {
+    if handle.id() == 0 {
+        return Err("the player inventory opened, not a container".to_owned());
+    }
+    let menu = current_menu(handle)?;
+    let player = menu.player_slots_range();
+    // Azalea puts the container's own slots first and the player's 36 after
+    // them, so the range's start is the container size.
+    let container_end = *player.start();
+    let slots = menu.slots();
+    let mut items = Vec::new();
+    for index in 0..container_end {
+        let Some(stack) = slots.get(index) else {
+            continue;
+        };
+        if !stack.is_present() {
+            continue;
+        }
+        items.push(json!({
+            "slot": index,
+            "item": stack.kind().to_str(),
+            "count": stack.count().max(0) as u32,
+        }));
+    }
+    Ok(json!({
+        "size": container_end,
+        "slots": items,
+    }))
 }
 
 /// Item counts in the player's part of an open menu, for the kinds asked about.

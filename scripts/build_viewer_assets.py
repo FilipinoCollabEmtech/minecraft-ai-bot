@@ -308,19 +308,26 @@ def skin_element(box_from, box_to, u, v, skin=SKIN_SIZE):
 
 
 def chest_model(skin: str):
-    """A closed chest: 14/16 block base plus a 5px lid, from the entity skin.
+    """A closed chest: 14/16 block base, 5px lid and the front latch.
 
     Chests are block entities with `builtin/entity` models, so the jar's block
     models have no elements at all and used to render as a full cube of the
     particle texture. `viewer.js` sees `skin` and materials the geometry with
     the same PNG the game uses.
+
+    Boxes and texture offsets are the 26.3 `ChestModel.createSingleBodyLayer()`
+    values, already in the viewer's y-up block pixels (vanilla renders this
+    model without a y flip). The latch is its own 2x4x1 box on the +Z front, so
+    omitting it left a chest with a blank lid.
     """
     return OrderedDict([
         ("skin", skin),
         ("textures", OrderedDict()),
         ("elements", [
             skin_element((1, 0, 1), (15, 10, 15), 0, 19),
-            skin_element((1, 10, 1), (15, 15, 15), 0, 0),
+            skin_element((1, 9, 1), (15, 14, 15), 0, 0),
+            # Vanilla pose (0, 9, 1) + box (7, -2, 14) size (2, 4, 1).
+            skin_element((7, 7, 15), (9, 11, 16), 0, 0),
         ]),
     ])
 

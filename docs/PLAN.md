@@ -267,6 +267,7 @@ authorised by that cookie. Unset means no gate, which is right for a trusted LAN
 | POST | `/stop` | cancel movement |
 | GET | `/block?x&y&z` | registry id of one block; `null` = chunk not loaded |
 | GET | `/blocks?x&y&z&r=16&kind=oak_log` | every matching block in a cube, with per-kind counts |
+| GET | `/container?x&y&z` | contents of a chest/barrel/etc., read-only; refuses during a job or walk |
 | GET | `/config` | current jobs JSON |
 | POST | `/config` | validate, save, return problems inline |
 | GET | `/jobs` | saved jobs, each with its skill and spot count, plus `running` |
@@ -277,6 +278,12 @@ authorised by that cookie. Unset means no gate, which is right for a trusted LAN
 fallback). `/chat` exists so development never needs a second player in the game; it and `/goto`
 dispatch through the same router the chat handler uses, so there is one code path. Every reply is
 mirrored to the bot's stdout as `[reply] ...`, which is what a test run reads.
+
+The snapshot palette holds whole block states (`{id, props}`) keyed by `BlockState`, not just
+block ids, so the viewer can show `facing`/`type`/`waterlogged` in its inspect card and turn a
+chest to match its facing. Indices remain two base36 chars (1296 entries); if a crowded 5×5
+area fills the palette, later states fall back to the entry of a block with the same id so the
+block still renders and only its extra properties are dropped.
 
 Block queries live in the bot (`sense/blocks.rs`), not in the shell: `/blocks` answers with
 registry ids, so nothing downstream parses the viewer's 2-char palette encoding, and the answer is

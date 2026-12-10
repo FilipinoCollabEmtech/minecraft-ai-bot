@@ -20,6 +20,7 @@ use std::{
 
 use azalea::{
     app::{App, Plugin},
+    block::BlockState,
     core::{
         position::{ChunkBlockPos, ChunkPos},
         tick::GameTick,
@@ -226,12 +227,18 @@ fn build_snapshot(
     frame: &Frame,
     entities: &[EntityFrame],
 ) -> Value {
-    // `BlockTrait::id()` is the short id (`"air"`), so the reserved slot must
-    // match that spelling or every air block gets a palette entry of its own and
-    // every layer reports as populated.
-    let mut palette: Vec<&'static str> = vec!["air"];
-    let mut palette_indexes: HashMap<&'static str, usize> =
-        HashMap::from([("air", 0usize)]);
+    // The palette holds whole block states, not just ids: two stair states with
+    // different facings are different entries, so the viewer's inspect card can
+    // show `facing=east` and a chest can be turned to match its `facing`.
+    // Reserve slot 0 for air, the same spelling `BlockTrait::id()` returns.
+    let mut palette: Vec<Value> = vec![json!({ "id": "air", "props": {} })];
+    let mut palette_indexes: HashMap<BlockState, usize> =
+        HashMap::from([(BlockState::AIR, 0usize)]);
+    // Two base36 digits cap the palette at 1296 states, which a busy 5×5 area
+    // with stairs, fences and waterlogged leaves can reach. Once it is full a
+    // new state reuses the entry of a block with the same id, so the block
+    // still renders correctly and only its extra properties are lost.
+    let mut palette_by_id: HashMap<&'static str, usize> = HashMap::from([("air", 0usize)]);
     let mut exported = Vec::new();
 
     for (chunk_pos, chunk) in chunks {
@@ -245,13 +252,15 @@ fn build_snapshot(
                 for z in 0..16u8 {
                     for x in 0..16u8 {
                         let block_pos = ChunkBlockPos::new(x, y, z);
-                        // `id()` is `&'static str`, so the palette stores the
-                        // interned name and the hot loop allocates nothing.
-                        let name = chunk
-                            .get_block_state(&block_pos, min_y)
-                            .map(|state| state.to_trait().id())
-                            .unwrap_or("air");
-                        let index = index_for(name, &mut palette, &mut palette_indexes);
+                        let index = match chunk.get_block_state(&block_pos, min_y) {
+                            Some(state) => index_for(
+                                state,
+                                &mut palette,
+                                &mut palette_indexes,
+                                &mut palette_by_id,
+                            ),
+                            None => 0,
+                        };
                         if index != 0 {
                             has_blocks = true;
                         }
@@ -321,19 +330,29 @@ fn build_snapshot(
 }
 
 fn index_for(
-    name: &'static str,
-    palette: &mut Vec<&'static str>,
-    map: &mut HashMap<&'static str, usize>,
+    state: BlockState,
+    palette: &mut Vec<Value>,
+    map: &mut HashMap<BlockState, usize>,
+    by_id: &mut HashMap<&'static str, usize>,
 ) -> usize {
-    if let Some(&index) = map.get(name) {
+    if let Some(&index) = map.get(&state) {
         return index;
     }
+    let block = state.to_trait();
     if palette.len() >= MAX_PALETTE {
-        return MAX_PALETTE - 1;
+        return by_id.get(block.id()).copied().unwrap_or(MAX_PALETTE - 1);
     }
+    // `property_map` allocates, so it runs once per state in the snapshot and
+    // never inside the 211k-block loop.
+    let props: serde_json::Map<String, Value> = block
+        .property_map()
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), Value::String(value.to_owned())))
+        .collect();
     let index = palette.len();
-    palette.push(name);
-    map.insert(name, index);
+    palette.push(json!({ "id": block.id(), "props": props }));
+    map.insert(state, index);
+    by_id.entry(block.id()).or_insert(index);
     index
 }
 

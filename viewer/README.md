@@ -142,6 +142,18 @@ the world — the bot, another player, a mob, a dropped item, or a block — and
 shows its kind, position, distance and, for living things, health. The card follows a
 moving entity and a cyan box marks the selection. Blocks get a **Copy coords** button.
 
+Blocks are Jade-style: the card lists every block-state property the exporter recorded
+(`facing`, `waterlogged`, `type`, `axis`, …), one row per property, sorted. The snapshot
+palette carries the whole state (`{id, props}`), so two stairs with different facings are
+different entries and a chest is turned to match its `facing`. Distances are from the bot,
+not the orbiting camera.
+
+Chests and other containers add a **Contents** button. The bot opens the block for a few
+ticks, copies the container half of the menu (up to 54 slots for a double chest), and closes
+it without clicking a slot. The card draws the real slot grid with item icons and counts;
+**refresh** re-opens it. `GET /container?x=&y=&z=` refuses while a job is running or the bot
+is walking, because both use the player's menu.
+
 Selecting the bot adds an **Inventory** button that opens the bot's 36 player slots from
 `GET /state` (27 storage, then the 9 hotbar slots, with the selected one outlined), plus a
 refresh button. Slot numbers are the raw menu indices the click protocol uses: storage is

@@ -454,3 +454,47 @@ and glow squid (body + tentacles, no ground clipping), bat (ears/wings) and cod
 `entities.js`/PNGs; the game server itself is offline ("Server offline"), so the
 live mobs could not be re-checked. `node --check` clean on `viewer/viewer.js`
 and `viewer/assets/entities.js`.
+
+### 00:52 A — chest latch + Jade-style inspect (block states and container contents)
+
+User report: "the chest texture is broken and also the inspect tool should show like
+contents of like chests if possible like look at the Jade mod and shows states etc."
+
+Owner overlap, disclosed: I edited B's `viewer/viewer.js`, `viewer/index.html` and
+`viewer/README.md` plus A's `scripts/build_viewer_assets.py`, `src/telemetry/world_viewer.rs`,
+`src/hands/chest.rs`, `src/control/mod.rs` and `docs/PLAN.md`. B's `ui/**` is untouched.
+
+Chest: the skin was fine; the baked model was missing the latch and 1 px too tall.
+`chest_model()` now matches 26.3 `ChestModel.createSingleBodyLayer()` — base y 0..10, lid y
+9..14, lock `(7,7,15)-(9,11,16)` with UV `(0,0)`. Regenerated `viewer/assets/blockStates.js`
+from `D:\Temp\client-26.3.jar`; fixture screenshot shows the grey latch centred on the front
+and the chest 14/16 block tall. All chests still face the first baked variant, so the viewer
+now turns them by the snapshot state (`stateYaw`: north 180, east -90, west 90, south 0);
+verified east and south against the diorama.
+
+States: the snapshot palette is now per-`BlockState` entries `{id, props}` instead of bare
+ids, so the inspect card lists every property. The hot loop still writes 2-char base36
+indices; if 1296 entries fill up, new states reuse the id's existing entry (renders right,
+loses only the extra props). Live `/state` snapshot had 25 entries and chest props
+`facing=south, type=right/left, waterlogged=false`; inspecting leaves showed
+`distance/persistent/waterlogged`.
+
+Contents: `GET /container?x=&y=&z=` opens the block with `open_container_at`, copies the
+container half of the menu, closes without clicking a slot, and returns `{id,size,slots}`.
+It refuses `409` during a job or a walk. Live-verified on the base chests: a 54-slot double
+chest returned 27 oak_log/stick/apple stacks (0.8 s). A woodcutter job (`test-oak`) started
+mid-test and the endpoint correctly returned `job test-oak is running`; I did not start it.
+The inspect card shows a **Contents** button for containers and draws the real 9-wide slot
+grid with icons/counts; the block distance row is now from the bot, not the camera.
+
+Also fixed a pre-existing shared-canvas bug in `slotIcon()`: cached icon canvases were being
+appended as DOM nodes, so only the last slot of each duplicate item showed an icon (the
+36-cell inventory had the same bug, just fewer duplicates). Each cell now gets its own
+canvas painted from the cache; contents grid test showed 27/27 used cells with icons.
+
+Checks: `cargo check`, `cargo build --release`, `node --check viewer/viewer.js`,
+`node --check viewer/assets/entities.js`, `python -m py_compile
+scripts/build_viewer_assets.py`. Bot restarted on the new release binary (one instance);
+LAN viewer `http://192.168.1.100:6767` serves it, live screenshots in `D:\Temp\live2.png`,
+`live-inspect3.png`, `chest-contents-ui.png`. `config.json` stays dirty and uncommitted.
+B: please review the three viewer paths; I kept the inventory loop and HUD markup as they were.

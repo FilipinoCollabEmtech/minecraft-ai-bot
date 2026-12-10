@@ -15,6 +15,7 @@
 //! | POST   | /stop   | –                          | cancels movement and the job    |
 //! | GET    | /block  | `?x=&y=&z=`                | id of one block                  |
 //! | GET    | /blocks | `?x=&y=&z=&r=&kind=`       | matching blocks in a cube        |
+//! | GET    | /container | `?x=&y=&z=`             | contents of a chest/barrel, read-only |
 //! | GET    | /jobs   | –                          | saved jobs and which is running  |
 //! | POST   | /jobs/{id}/start | –                 | run a saved job                  |
 //! | POST   | /jobs/{id}/stop  | –                 | stop the running job             |
@@ -43,7 +44,7 @@ use azalea::{BlockPos, Client};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{jobs, legs, sense};
+use crate::{hands, jobs, legs, sense};
 
 /// The most recent client. Set on spawn; `Client` is a cheap handle, so it is
 /// cloned out rather than held across awaits.
@@ -227,6 +228,7 @@ pub fn router() -> Router {
         .route("/stop", post(stop))
         .route("/block", get(block))
         .route("/blocks", get(blocks))
+        .route("/container", get(container))
         .route("/jobs", get(jobs_list))
         .route("/jobs/{id}/start", post(job_start))
         .route("/jobs/{id}/stop", post(job_stop))
@@ -322,6 +324,109 @@ async fn blocks(Query(query): Query<BlocksQuery>) -> Response {
         }
         Err(error) => (StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response(),
     }
+}
+
+#[derive(Deserialize)]
+struct ContainerQuery {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+/// Read the slots of a container block without moving anything.
+///
+/// A client can only see another inventory by opening it, so this is the one
+/// API call that opens a window. It is read-only (no clicks) and refuses while
+/// the bot is moving or running a job, because both use the player's menu and
+/// would otherwise read the chest's slots instead.
+async fn container(Query(query): Query<ContainerQuery>) -> Response {
+    let Some(bot) = client() else {
+        return unavailable();
+    };
+    if !sense::online() {
+        return unavailable();
+    }
+    if let Some(job) = jobs::running() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": format!("job {job} is running") })),
+        )
+            .into_response();
+    }
+    if legs::is_busy() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "bot is moving" })),
+        )
+            .into_response();
+    }
+
+    let pos = BlockPos::new(
+        query.x.floor() as i32,
+        query.y.floor() as i32,
+        query.z.floor() as i32,
+    );
+    let id = hands::block_id(&bot, pos);
+    if !is_container(&id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": format!("{id} is not a container"), "id": id })),
+        )
+            .into_response();
+    }
+    match hands::reach_to(&bot, pos) {
+        Ok(reach) if reach > 5.5 => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("too far ({reach:.1} m)") })),
+            )
+                .into_response();
+        }
+        Ok(_) => {}
+        Err(error) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": error })),
+            )
+                .into_response();
+        }
+    }
+
+    match crate::hands::chest::read(&bot, pos).await {
+        Ok(contents) => {
+            let mut body = json!({
+                "id": id,
+                "x": pos.x,
+                "y": pos.y,
+                "z": pos.z,
+            });
+            if let (Value::Object(dst), Value::Object(src)) = (&mut body, contents) {
+                dst.extend(src);
+            }
+            Json(body).into_response()
+        }
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response(),
+    }
+}
+
+fn is_container(id: &str) -> bool {
+    let id = id.trim_start_matches("minecraft:");
+    matches!(
+        id,
+        "chest"
+            | "trapped_chest"
+            | "ender_chest"
+            | "barrel"
+            | "dispenser"
+            | "dropper"
+            | "hopper"
+            | "furnace"
+            | "blast_furnace"
+            | "smoker"
+            | "brewing_stand"
+            | "beacon"
+            | "crafter"
+    ) || id.ends_with("shulker_box")
 }
 
 /// `file://` pages send `Origin: null`, so the viewer needs a wildcard. There
