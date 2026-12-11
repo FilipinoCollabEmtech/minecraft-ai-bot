@@ -416,6 +416,13 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
     Validation at 100 TPS, twelve consecutive small oaks: **6.2–8.0 s per tree** (median 7.3 s,
     four logs each, one or two leaves cleared), no unanswered digs, no retries, no stalls beyond
     the one earlier in the run.
+  - **Stop hang (2026-12-11)** — `!stop` said "stopped" but a wedged `!dig` stayed `busy` forever.
+    A path request to a tile one block above the bot (air underneath) made the pathfinder return
+    empty paths until the 20 s attempt cap fired; the client was still behind from the 100 TPS
+    leaf flood, so the pathfinder's completion event was dropped. `step` then awaited the
+    cancelled `goto` forever, leaving `legs::BUSY` set and refusing every later job. The unwind
+    wait is now capped at 1 s, so a lost completion event drops the future and clears `BUSY`.
+    Confirmed by restarting, eating the 64 steak `/give` (7.7 → 20 HP) and cutting again.
   - **Deposit** — `full_enough` + `chest::store` verified with 31 used slots (see Phase 6).
     A nearly empty bag used to ride along until the 28-slot threshold, which left the bot
     standing in a growing farm with logs it had already cut. The idle branch now deposits any

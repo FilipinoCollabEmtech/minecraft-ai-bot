@@ -38,6 +38,14 @@ const RETREAT_DISTANCE: f64 = 3.0;
 /// honestly take is already generous, and it bounds a pathfinder loop that never
 /// settles.
 const ATTEMPT_TTL: Duration = Duration::from_secs(20);
+/// How long a stopped goto gets to unwind before its future is dropped.
+///
+/// `force_stop_pathfinding` does not always make the pending `goto` resolve:
+/// when the client falls behind (100 TPS testing, a leaf-decay flood) the
+/// pathfinder's completion event can be lost. Awaiting that future forever kept
+/// `BUSY` set, so `!stop` said "stopped" while every later job was refused as
+/// "already moving". A stopped walk has nothing left to do, so stop waiting.
+const UNWIND_TTL: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 pub struct GotoReport {
@@ -198,18 +206,19 @@ async fn step(bot: &Client, goal: BlockPos) -> StepOutcome {
         _ = &mut goto => {}
         _ = &mut cancel => {
             bot.force_stop_pathfinding();
-            (&mut goto).await;
+            let _ = tokio::time::timeout(UNWIND_TTL, &mut goto).await;
             return StepOutcome::Cancelled;
         }
         _ = &mut watchdog => {
             bot.force_stop_pathfinding();
-            // Let the cancelled goto unwind so the next one starts clean.
-            (&mut goto).await;
+            // Let the cancelled goto unwind so the next one starts clean, but
+            // never wait on a completion event that may have been dropped.
+            let _ = tokio::time::timeout(UNWIND_TTL, &mut goto).await;
             return StepOutcome::Stalled;
         }
         _ = &mut ttl => {
             bot.force_stop_pathfinding();
-            (&mut goto).await;
+            let _ = tokio::time::timeout(UNWIND_TTL, &mut goto).await;
             return StepOutcome::Stalled;
         }
     }
