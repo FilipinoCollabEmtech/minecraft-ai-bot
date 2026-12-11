@@ -73,15 +73,17 @@ pub const REACH: f64 = 4.5;
 /// that; it exists to stop a stuck dig, not to pace a normal one.
 const MINE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The look direction is applied by an event on the next ticks, and the
-/// crosshair raycast follows it.
-const AIM_TICKS: usize = 3;
+/// crosshair raycast follows it. Two is enough for a client that ticks at 20 Hz;
+/// the third was pure delay on every block of a farm.
+const AIM_TICKS: usize = 2;
 /// How long to keep waiting after the stop packet for the server's answer.
-const SETTLE_TICKS: usize = 20;
+/// A normal answer lands within one or two ticks; a refused break is the only
+/// case that reaches this ceiling, and waiting longer only delays the retry.
+const SETTLE_TICKS: usize = 8;
 /// Ticks held past the computed break time. The server's own timer starts one
-/// round trip after ours and rounds to whole ticks; a hold that lands one tick
-/// early is a refused break, and a hold that lands ten ticks late costs half a
-/// second on every block of a farm.
-const HOLD_SLACK: usize = 6;
+/// round trip after ours and rounds to whole ticks. Three covers a LAN round
+/// trip; six used to add 150 ms to every block for no benefit.
+const HOLD_SLACK: usize = 3;
 /// How many times a refused break is retried with a longer hold.
 const DIG_ATTEMPTS: usize = 2;
 /// How far in front of the face centre to aim, in blocks. Small on purpose:

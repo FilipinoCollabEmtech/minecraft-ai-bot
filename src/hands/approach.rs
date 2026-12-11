@@ -98,6 +98,58 @@ pub async fn to(bot: &Client, target: BlockPos) -> Result<Reached, String> {
     Err(format!("could not reach {target}: {last_error}"))
 }
 
+/// Walk to a tile with a clear sight line to `target`, even when the bot is
+/// already within reach.
+///
+/// `to` stops as soon as the block is in reach, which is wrong for a trunk: the
+/// bot can be close enough to swing while every side face is still buried in
+/// leaves. Standing under the open part of the column (after the lower logs are
+/// gone) gives a clear ray straight up the trunk and needs no leaves cleared at
+/// all. Returns an error only when no standable tile has a clear ray; the
+/// caller then lets [`super::mine::block`] name and clear the blocker.
+pub async fn to_clear(bot: &Client, target: BlockPos) -> Result<Reached, String> {
+    let here = BlockPos::from(
+        bot.entity()
+            .position()
+            .map_err(|error| format!("no position: {error}"))?,
+    );
+
+    if can_hit(bot, target) {
+        return Ok(Reached {
+            stand: here,
+            moved: false,
+        });
+    }
+
+    let clear: Vec<BlockPos> = candidates(bot, target, here)
+        .into_iter()
+        .filter(|stand| sense::sight_blocked(bot, eye_at(*stand), target).is_none())
+        .collect();
+    if clear.is_empty() {
+        return Err(format!(
+            "no tile with clear sight to {target} within {} blocks",
+            REACH as i32
+        ));
+    }
+
+    let mut last_error = String::new();
+    for stand in clear.iter().take(MAX_CANDIDATES) {
+        if let Err(error) = legs::goto_chained(bot, *stand).await {
+            last_error = error;
+            continue;
+        }
+        if can_hit(bot, target) {
+            return Ok(Reached {
+                stand: *stand,
+                moved: true,
+            });
+        }
+        last_error = format!("stood at {stand} but {target} is still occluded");
+    }
+
+    Err(format!("could not clear sight to {target}: {last_error}"))
+}
+
 /// `!sight`: why `target` is or is not minable from where the bot stands.
 ///
 /// Two chat lines, never more. Paper kicks a client that puts a dozen messages
@@ -168,7 +220,10 @@ fn candidates(bot: &Client, target: BlockPos, from: BlockPos) -> Vec<BlockPos> {
     for dy in -4..=2 {
         for dx in -3..=3 {
             for dz in -3..=3 {
-                if dx == 0 && dz == 0 {
+                if dx == 0 && dz == 0 && dy >= 0 {
+                    // The block's own cell and the cells above it are occupied.
+                    // Directly *below* a log is the best place to mine the rest
+                    // of the trunk from, so it must stay a candidate.
                     continue;
                 }
                 let stand = BlockPos::new(target.x + dx, target.y + dy, target.z + dz);

@@ -12,7 +12,7 @@
 
 use std::{
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use azalea::{BlockPos, Client, core::direction::Direction};
@@ -499,9 +499,18 @@ async fn harvest(
 ) -> Result<Cut, String> {
     let before = inventory::count(bot, LOG).unwrap_or(0);
     let mut broken = 0u32;
+    let mut cleared = 0u32;
     let mut broken_at: Vec<BlockPos> = Vec::new();
     let mut skipped: Vec<BlockPos> = Vec::new();
     let mut attempts = 0u32;
+    // Starts on the first swing, not when the walk to the tree begins, so the
+    // number means "time to mine this tree".
+    let mut cutting_from: Option<Instant> = None;
+    // One-wide trunks get the fast route: open a single side lane, cut the two
+    // lowest logs through it, then step into the open column. Tried once.
+    let column = column_logs(tree);
+    let mut lane_tried = false;
+    let mut shaft_tried = false;
 
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -531,6 +540,86 @@ async fn harvest(
                 .map_err(|error| format!("no position: {error}"))?,
         );
 
+        // Fast route for a 1×1 oak: a grown small oak hides its base behind a
+        // leaf skirt, and clearing leaves wherever the aim ray happens to hit
+        // costs more digs than the logs themselves. The skirt beside the trunk
+        // at feet and eye height is what blocks the two lowest logs, so open
+        // exactly that column, walk into it, and cut bottom-up. The rest of the
+        // trunk is then mined straight up through the open column.
+        if !lane_tried
+            && let Some(column) = &column
+            && let Some(lowest) = column
+                .iter()
+                .copied()
+                .find(|pos| is_log(block_at(bot, *pos)))
+        {
+            lane_tried = true;
+            if let Some((stand, approach, blockers)) = lane_blockers(bot, lowest, here) {
+                println!(
+                    "[job] lane {} via {} ({} leaf/leaves)",
+                    stand,
+                    approach,
+                    blockers.len()
+                );
+                let mut opened = true;
+                if here != approach
+                    && let Err(error) = legs::goto_chained(bot, approach).await
+                {
+                    println!("[job] lane approach {approach}: {error}");
+                    opened = false;
+                }
+                // The tree clock starts on the first actual swing, after the
+                // walk, so it measures mining rather than travel.
+                cutting_from.get_or_insert_with(Instant::now);
+                for cell in blockers {
+                    if !approach::in_reach(bot, cell)
+                        && let Err(error) = approach::to(bot, cell).await
+                    {
+                        println!("[job] lane {cell}: {error}");
+                        opened = false;
+                        break;
+                    }
+                    match clear_through(bot, cell).await {
+                        Ok(broke) => cleared += broke,
+                        Err(error) => {
+                            println!("[job] lane {cell}: {error}");
+                            opened = false;
+                        }
+                    }
+                }
+                // The cleared skirt column is the best place to cut the base
+                // logs from, and later the shaft below them. Only walk if the
+                // cells really are air now.
+                if opened && sense::standable(bot, stand) {
+                    if let Err(error) = legs::goto_chained(bot, stand).await {
+                        println!("[job] lane stand {stand}: {error}");
+                    }
+                }
+            }
+        }
+
+        // Once the two lowest logs are gone the trunk column is open air from
+        // the ground up. Step into it and finish the rest straight up: this is
+        // the "go to the center" half of the fast route, and it avoids clearing
+        // the leaf that sits above the side lane.
+        if !shaft_tried
+            && let Some(column) = &column
+            && let Some(lowest) = column
+                .iter()
+                .copied()
+                .find(|pos| is_log(block_at(bot, *pos)))
+            && lowest.y >= column[0].y + 2
+        {
+            shaft_tried = true;
+            let shaft = BlockPos::new(column[0].x, column[0].y, column[0].z);
+            if here != shaft
+                && sense::standable(bot, shaft)
+                && let Err(error) = legs::goto_chained(bot, shaft).await
+            {
+                println!("[job] shaft {shaft}: {error}");
+            }
+        }
+
         // Reachable-and-lowest first: a log already in reach is free to break,
         // and going bottom-up keeps the trunk a solid column to aim through.
         let target = *remaining
@@ -538,13 +627,27 @@ async fn harvest(
             .min_by_key(|pos| (!approach::can_hit(bot, **pos), pos.y, chunky(**pos, here)))
             .expect("remaining is non-empty");
 
-        if !approach::in_reach(bot, target) {
-            if let Err(error) = approach::to(bot, target).await {
+        // Prefer a tile with an unobstructed ray over clearing leaves. This is
+        // what makes the tree fast: once the two lowest logs are gone the bot
+        // can step into the open column and mine the rest straight up, so most
+        // of the leaf skirt never has to be touched. Only when no tile has a
+        // clear ray (a trunk buried at eye level) fall back to walking into
+        // reach and letting `mine::block` name the leaf to clear.
+        if !approach::can_hit(bot, target)
+            && let Err(clear) = approach::to_clear(bot, target).await
+        {
+            println!("[job] no clear sight to {target}: {clear}");
+            if !approach::in_reach(bot, target)
+                && let Err(error) = approach::to(bot, target).await
+            {
                 println!("[job] leaving {target}: {error}");
                 skipped.push(target);
                 continue;
             }
         }
+
+        // The clock starts at the first swing of the tree, not at the walk.
+        cutting_from.get_or_insert_with(Instant::now);
 
         match mine::block(bot, target).await {
             Ok(_) => {
@@ -564,27 +667,12 @@ async fn harvest(
                 ref blocker_id,
                 ..
             }) if is_log(blocker_id) || is_leaf(blocker_id) => {
-                let mut next = blocker;
-                let mut cleared = false;
-                for _ in 0..CLEAR_CHAIN {
-                    match mine::block(bot, next).await {
-                        Ok(_) => {
-                            cleared = true;
-                            break;
-                        }
-                        Err(MineError::Hidden {
-                            blocker: behind,
-                            ref blocker_id,
-                            ..
-                        }) if is_log(blocker_id) || is_leaf(blocker_id) => next = behind,
-                        Err(error) => {
-                            println!("[job] clearing {next} for {target}: {error}");
-                            break;
-                        }
+                match clear_through(bot, blocker).await {
+                    Ok(broke) => cleared += broke,
+                    Err(error) => {
+                        println!("[job] clearing for {target}: {error}");
+                        skipped.push(target);
                     }
-                }
-                if !cleared {
-                    skipped.push(target);
                 }
             }
             // Out of reach from every tile, no face visible, or the server
@@ -600,6 +688,19 @@ async fn harvest(
             }
             Err(error) => return Err(format!("{target}: {error}")),
         }
+    }
+
+    // Print the mining time every tree, so a regression in the order shows up in
+    // the log without a special watcher. Pickup and replanting happen after this
+    // point and are not part of the number.
+    if let Some(started) = cutting_from {
+        println!(
+            "[job] tree at {} mined in {:.1}s · {} logs · {} extra blocks cleared",
+            tree.base,
+            started.elapsed().as_secs_f32(),
+            broken,
+            cleared
+        );
     }
 
     // Pickup happens once the tree is down, not between logs: the bot cuts from
@@ -784,6 +885,129 @@ fn is_log(id: &str) -> bool {
 
 fn is_leaf(id: &str) -> bool {
     id.trim_start_matches("minecraft:") == LEAF
+}
+
+/// The logs of a one-wide trunk, lowest first, or `None` for a branched or
+/// multi-column tree.
+///
+/// Only a tree whose every log shares the base column gets the lane route: a
+/// big oak's branches are not reachable from one side, and the generic sweep
+/// already handles them.
+fn column_logs(tree: &Tree) -> Option<Vec<BlockPos>> {
+    let base = tree.base;
+    let mut column: Vec<BlockPos> = tree
+        .logs
+        .iter()
+        .copied()
+        .filter(|pos| pos.x == base.x && pos.z == base.z)
+        .collect();
+    if column.len() < 2 || column.len() != tree.logs.len() {
+        return None;
+    }
+    column.sort_by_key(|pos| pos.y);
+    Some(column)
+}
+
+/// The skirt cells to clear so the two lowest logs of a one-wide trunk can be
+/// cut from the side, and the tile to stand on afterwards.
+///
+/// The eye sits at `base.y + 1.62`, so the leaves that hide the base log and the
+/// one above it are the skirt cells beside the trunk at those two heights.
+/// Opening one such column also makes it a legal standing tile (solid floor,
+/// air feet and head), which the shaft route later reuses. The nearest side
+/// wins; leaf count only breaks a tie, because walking around the tree costs
+/// more than one extra leaf.
+fn lane_blockers(
+    bot: &Client,
+    base: BlockPos,
+    from: BlockPos,
+) -> Option<(BlockPos, BlockPos, Vec<BlockPos>)> {
+    const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    let mut best: Option<(i32, usize, BlockPos, BlockPos, Vec<BlockPos>)> = None;
+
+    for (dx, dz) in SIDES {
+        let stand = BlockPos::new(base.x + dx, base.y, base.z + dz);
+        // No floor, no lane: clearing air above a drop is not a standing tile.
+        let floor = block_at(bot, stand.down(1));
+        if floor == "unknown" || sense::is_soft(floor) {
+            continue;
+        }
+
+        let mut blockers = Vec::new();
+        let mut usable = true;
+        for y in [stand.y, stand.y + 1] {
+            let cell = BlockPos::new(stand.x, y, stand.z);
+            let id = block_at(bot, cell);
+            if is_leaf(id) {
+                blockers.push(cell);
+            } else if !sense::is_soft(id) {
+                // A log or branch in the lane is not a skirt cell to clear.
+                usable = false;
+                break;
+            }
+        }
+        if !usable || blockers.is_empty() {
+            continue;
+        }
+
+        // Stand on the lane's axis before digging. Clearing from a diagonal
+        // position chases the ray through one leaf per row of the canopy; from
+        // the axis the leaves are in a straight line, so each dig opens the
+        // next and the trunk behind it.
+        let Some(approach) = (2..=5).find_map(|d| {
+            let tile = BlockPos::new(base.x + dx * d, base.y, base.z + dz * d);
+            sense::standable(bot, tile).then_some(tile)
+        }) else {
+            continue;
+        };
+
+        // Nearest side first: walking around the tree to save one leaf costs
+        // more than the leaf. Blockers only break a tie.
+        let key = (chunky(approach, from), blockers.len());
+        if best
+            .as_ref()
+            .is_none_or(|(dist, count, ..)| key < (*dist, *count))
+        {
+            best = Some((key.0, key.1, stand, approach, blockers));
+        }
+    }
+
+    best.map(|(_, _, stand, approach, blockers)| (stand, approach, blockers))
+}
+
+/// Break `cell`, following whatever hides it up to [`CLEAR_CHAIN`] deep.
+///
+/// A skirt leaf can sit behind another leaf, and a blocked aim names the cell
+/// directly in front of the eye, not the one that was asked for. Each hidden
+/// attempt pushes the wanted cell back on the stack, so after the blocker is
+/// gone the original cell is tried again rather than silently abandoned — that
+/// one-shot give-up is what used to leave trunks standing.
+async fn clear_through(bot: &Client, cell: BlockPos) -> Result<u32, String> {
+    let mut pending = vec![cell];
+    let mut broke = 0u32;
+    let mut tries = 0u32;
+
+    while let Some(want) = pending.pop() {
+        tries += 1;
+        if tries > 2 * CLEAR_CHAIN + 1 {
+            return Err(format!("{cell}: blocker chain did not open in {tries} digs"));
+        }
+        match mine::block(bot, want).await {
+            Ok(_) => broke += 1,
+            Err(MineError::AlreadyAir(_)) => {}
+            Err(MineError::Hidden {
+                blocker,
+                ref blocker_id,
+                ..
+            }) if is_log(blocker_id) || is_leaf(blocker_id) => {
+                pending.push(want);
+                pending.push(blocker);
+            }
+            Err(error) => return Err(format!("{want}: {error}")),
+        }
+    }
+
+    Ok(broke)
 }
 
 fn block_at(bot: &Client, pos: BlockPos) -> &'static str {

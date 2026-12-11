@@ -404,6 +404,18 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
     three stacked leaf/log blockers per attempt instead of marking the trunk unreachable.
     Validation at 100 TPS: `8 trees · 29 logs · 7 replanted · 28 deposited · 0 unreachable`, no
     unanswered digs, post-tree pickup ~1 s.
+  - **Fast tree route (2026-12-11)** — a grown small oak took ~20 s because the bot opened leaves
+    wherever the aim ray happened to hit, then cut each log from the side. The route is now the
+    one a player uses: for a one-wide trunk, pick the nearest side with a solid floor, walk onto
+    that side's axis, clear the two skirt leaves hiding the base (a blocker chain is followed, so
+    a leaf behind a leaf is normal), cut the two lowest logs through the opening, step into the
+    open trunk column, and cut the rest straight up. The leaf skirt above the lane is never
+    touched. `AIM_TICKS` 3 → 2, `HOLD_SLACK` 6 → 3 and `SETTLE_TICKS` 20 → 8 remove another
+    ~0.2 s per block; the settle ceiling only mattered on a refused break. `harvest` prints
+    `tree at <pos> mined in Xs · N logs · M extra blocks cleared`, timed from the first swing.
+    Validation at 100 TPS, twelve consecutive small oaks: **6.2–8.0 s per tree** (median 7.3 s,
+    four logs each, one or two leaves cleared), no unanswered digs, no retries, no stalls beyond
+    the one earlier in the run.
   - **Deposit** — `full_enough` + `chest::store` verified with 31 used slots (see Phase 6).
     A nearly empty bag used to ride along until the 28-slot threshold, which left the bot
     standing in a growing farm with logs it had already cut. The idle branch now deposits any
