@@ -535,3 +535,24 @@ click handlers and the toolbar-label sync, keeping only the settings switches; a
 `viewer/README.md` names the panel as the only home. Verified live: seven toolbar buttons
 remain, the gear opens the panel, both switches still reflect the saved state and rebuild
 the mesh. No `src/**`, `ui/**` or bot changes; `config.json` stays dirty.
+
+### 17:00 A - 10 Hz motion feed (src + viewer overlap, disclosed)
+
+The user asked for the full option 2: a tiny position-only feed so the bot and mobs
+move smoothly between the 2 s snapshots. This one crosses the ownership line, so:
+`src/telemetry/world_viewer.rs` and `src/control/mod.rs` publish `GET /motion` (A's
+files), and B's `viewer/viewer.js` / `viewer/README.md` consume it. B: the viewer change
+is additive — snapshot entities now carry an `id`, markers are reconciled by that id
+instead of cleared, and `pollMotion` moves them at 10 Hz. An older snapshot without ids
+still falls back to the previous rebuild-every-time behaviour.
+
+The feed is serialised in the ECS system (components only, no chunk lock, no scan), so
+the handler costs one string clone. Measured payload is about 3.7 KB per frame for the
+96-entity cap, i.e. ~37 KB/s at 10 Hz on the LAN.
+
+Verified live on the rebuilt release binary (bot restarted, `test-oak` restarted): `/motion`
+returns 200 with the bot and 96 ids; 94 ids intersect the current snapshot's entity list;
+a 24-block walk moved the bot marker monotonically across three snapshot boundaries with no
+backward yank (`updated_ms` guard); a 1.5 s in-page sample saw 11 distinct frames (7-10 Hz);
+textures off/on and cutaway still rebuild the scene with no console errors. `node --check
+viewer/viewer.js` passes. `docs/PLAN.md` and `viewer/README.md` describe the feed.

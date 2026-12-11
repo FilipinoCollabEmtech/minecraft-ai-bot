@@ -2,4 +2,4 @@
 
 mod world_viewer;
 
-pub use world_viewer::WorldViewerPlugin;
+pub use world_viewer::{WorldViewerPlugin, motion_json};

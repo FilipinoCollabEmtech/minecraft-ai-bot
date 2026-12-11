@@ -708,3 +708,13 @@ Status: `[ ]` todo, `[~]` in progress, `[x]` done.
   models use their particle tile flat) or the `items.png` sprite. Fixture screenshots: all
   sixteen mobs recognisable at yaw 0, closed chest beside them, 18-slot inventory with no text
   fallbacks, HUD 13/20 hearts and 7/20 food.
+
+- **The viewer ran at snapshot speed** - `world_state.js` is a 211k-block scan every 2 s, so the
+  bot and mobs teleported between samples while the render loop sat at 40+ fps. A second
+  `GameTick` system now publishes `GET /motion` at 10 Hz with just the bot and the same 96
+  entity ids (`[id,x,y,z,yaw]`), pre-serialised in the ECS so the handler only clones a string;
+  it reads `Position`/`LookDirection` and never touches the chunk lock. Snapshot entities carry
+  an `id`, and the viewer reconciles markers by it instead of clearing the group, so the feed
+  can move them. Measured: 3.7 KB per frame, ~7-10 Hz on the LAN, and a 24-block walk stayed
+  monotonic across snapshot boundaries (a snapshot older than the last motion frame keeps the
+  live spot rather than yanking it back). Terrain still rebuilt once per snapshot, by design.

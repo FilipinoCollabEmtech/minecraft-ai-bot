@@ -1,6 +1,6 @@
 # World Viewer
 
-Standalone 3D renderer for the chunks the bot has loaded. The Rust bot writes `world_state.js` in this folder every 2 game-seconds; the viewer polls it and rebuilds the scene.
+Standalone 3D renderer for the chunks the bot has loaded. The Rust bot writes `world_state.js` in this folder every 2 game-seconds; the viewer polls it and rebuilds the scene. A 10 Hz `/motion` feed moves the bot and entities between those snapshots, so only the terrain steps.
 
 ## Run
 
@@ -200,12 +200,18 @@ The Steve figure with the nametag, hearts and hunger bar is the bot; wire boxes 
 `src/telemetry/world_viewer.rs` is a bevy plugin added in `src/main.rs`. On azalea's `GameTick` schedule it:
 
 - reads the local player's `Position`, `LookDirection` and `WorldName`
-- collects every other entity within 64 blocks (kind, position, name, health, yaw, and the item id for dropped items)
+- collects every other entity within 64 blocks (stable entity id, kind, position, name, health, yaw, and the item id for dropped items)
 - takes a 5×5 chunk area around the bot and a vertical slice from `bot.y - 8` to `bot.y + 24`
 - encodes each block as a two-character palette index per layer
 - atomically rewrites `viewer/world_state.js` as `window.WORLD_STATE = {...};`
 
-The viewer reads that file for the world. The job panel is the one exception to the read-only flow: it calls the bot's control API on the same origin (or `127.0.0.1:8788` when opened from `file://`) to list, start, stop and save jobs. The telemetry HUD reads `/state` directly, so it stays live at 1 Hz even when the world snapshot is two seconds old.
+A second system on the same schedule publishes `GET /motion` at 10 Hz. It reads
+only `Position`/`LookDirection` — no chunk handle, no block scan — and writes a
+pre-serialised frame of the bot and the same entity ids, so the handler costs a
+string clone. The viewer polls it every 100 ms and moves the markers it already
+has; a snapshot adds or removes markers, the feed only moves them.
+
+The viewer reads `world_state.js` for the world. The job panel is the one exception to the read-only flow: it calls the bot's control API on the same origin (or `127.0.0.1:8788` when opened from `file://`) to list, start, stop and save jobs. The telemetry HUD reads `/state` directly, so it stays live at 1 Hz even when the world snapshot is two seconds old.
 
 ## Limits
 
@@ -213,6 +219,8 @@ The viewer reads that file for the world. The job panel is the one exception to 
 - Uses the 26.3 client jar's models/textures (1,288 blockstates, 961 textures). Re-run
   `scripts/build_viewer_assets.py` when the server version changes; blocks the jar cannot
   resolve are logged and render as flat colors.
-- Snapshot cadence is 2 seconds; camera movement is independent of the bot.
+- Snapshot cadence is 2 seconds; the bot and entities glide between snapshots on the
+  10 Hz `/motion` feed, but terrain still steps once per snapshot.
+- Camera movement is independent of the bot.
 - The LAN listener is unauthenticated unless `MC_LAN_TOKEN` is set; treat it as a trusted-LAN feature.
 - No biome-based per-region tinting, block rotations, or animated textures yet.

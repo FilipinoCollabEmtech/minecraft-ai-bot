@@ -32,6 +32,16 @@
   let lastPalette = null;
   let lastEntities = [];
   let lastBot = null;
+  /// Entity markers keyed by the server's entity id. The 10 Hz motion feed
+  /// moves these; only a snapshot adds or removes them.
+  const entityMarkers = new Map();
+  /// Read time of the last applied snapshot, in epoch milliseconds. Motion
+  /// frames older than this are already baked into it and must not move
+  /// anything backwards.
+  let lastSnapshotMs = 0;
+  /// Server time of the newest applied motion frame. A snapshot whose
+  /// components were read before this is older than what is on screen.
+  let lastMotionT = 0;
   let snapshotRetry = 0;
   let framed = false;
   let cutaway = true;
@@ -1593,6 +1603,10 @@
     texturesEnabled = on;
     cellCache.clear();
     geometryCache.clear();
+    // The markers were built with the old look (mob skins vs flat boxes), so
+    // they are rebuilt from the next snapshot rather than patched.
+    for (const marker of entityMarkers.values()) dropMarker(marker);
+    entityMarkers.clear();
     syncSettingsUi();
     saveSettings();
     lastUpdated = -1;
@@ -1764,6 +1778,7 @@
 
     loadSnapshot();
     setInterval(loadSnapshot, 1500);
+    setInterval(pollMotion, 100);
     animate();
   }
 
@@ -1911,13 +1926,33 @@
     }
   }
 
+  /// The server's entity index, stable for the life of the entity and the same
+  /// number the motion feed carries. A snapshot from an older bot has no ids;
+  /// those markers fall back to kind and position, so they are rebuilt each
+  /// time — the behaviour before the feed existed.
+  function entityKey(entity) {
+    if (entity.id !== undefined && entity.id !== null) return `e${entity.id}`;
+    return `${entity.kind}|${entity.name || ""}|${entity.x.toFixed(2)}|${entity.z.toFixed(2)}`;
+  }
+
+  /// Removes one marker and frees the materials it owns. Shared/cached
+  /// materials (mob skins, name tags, item sprites) are kept for the next clone.
+  function dropMarker(marker) {
+    entityGroup.remove(marker);
+    marker.traverse(obj => {
+      if (!obj.material) return;
+      const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+      list.forEach(m => { if (!m.userData?.cached) m.dispose(); });
+    });
+  }
+
   function applySnapshot(data) {
     if (data.updated === lastUpdated) return;
     lastUpdated = data.updated;
+    lastSnapshotMs = data.updated_ms ?? 0;
 
     clearGroup(worldGroup);
     clearGroup(lineGroup);
-    clearGroup(entityGroup);
 
     const palette = data.palette || [];
     const bot = data.bot || null;
@@ -1943,6 +1978,12 @@
     const chunks = indexChunks(data, cutoff);
     lastChunks = chunks;
     lastPalette = palette;
+    // The block scan can finish a second after these components were read, so
+    // the snapshot may be older than the last motion frame. In that case the
+    // live position wins and the snapshot only refreshes kind/health/filters.
+    const snapshotMs = data.updated_ms ?? 0;
+    const liveWins = lastMotionT > snapshotMs;
+    const prevBot = lastBot;
     lastBot = bot;
     lastEntities = [];
     // Keyed by `palette index << 6 | face mask`, so every block sharing a name
@@ -2024,6 +2065,11 @@
 
     window.__viewerStats = { hidden, visible: ordered.reduce((n, e) => n + e.count, 0) };
 
+    // Entity markers outlive a snapshot: the motion feed moves the ones that
+    // are already drawn, so rebuilding them every 2 s would defeat it and make
+    // the mobs stutter. Reconcile by the server's entity id instead — add what
+    // appeared, move what stayed, drop what left.
+    const seen = new Set();
     for (const entity of data.entities || []) {
       // The cutaway hides terrain above the slice, so an entity up there would
       // float in clear air. Same for anything standing inside what is still
@@ -2033,25 +2079,73 @@
       if (entity.y + 1 < (data.y_min ?? -Infinity) || entity.y > (data.y_max ?? Infinity) + 1) continue;
       const kind = entity.kind || "minecraft:unknown";
       if (kind !== "minecraft:player" && insideSolid(chunks, entity, opaque)) continue;
-      const marker = kind === "minecraft:player" ? playerMarker(entity.name) : entityMarker(entity);
-      marker.position.set(entity.x, entity.y, entity.z);
-      // Vanilla yaw 0 faces +Z (south); the box models are built facing -Z.
-      marker.rotation.y = mcYaw(entity.yaw ?? 0);
-      // Picking walks up from the hit mesh to this group.
+
+      const key = entityKey(entity);
+      // A recycled index can come back as another kind (a despawned cod, a
+      // spawned creeper). The motion feed carries no kind, so the snapshot is
+      // the only place that can notice and rebuild.
+      const look = `${kind}|${entity.name || ""}|${entity.item || ""}`;
+      let marker = entityMarkers.get(key);
+      if (marker && marker.userData.look !== look) {
+        dropMarker(marker);
+        entityMarkers.delete(key);
+        marker = null;
+      }
+      const fresh = !marker;
+      if (fresh) {
+        marker = kind === "minecraft:player" ? playerMarker(entity.name) : entityMarker(entity);
+        marker.userData.look = look;
+        entityMarkers.set(key, marker);
+        entityGroup.add(marker);
+      }
+      if (fresh || !liveWins) {
+        marker.position.set(entity.x, entity.y, entity.z);
+        // Vanilla yaw 0 faces +Z (south); the box models are built facing -Z.
+        marker.rotation.y = mcYaw(entity.yaw ?? 0);
+      } else {
+        // Keep the marker where the motion feed put it and carry that spot
+        // into the fresh record, so picking and the inspect card agree.
+        const live = marker.userData.entity;
+        if (live) {
+          entity.x = live.x;
+          entity.y = live.y;
+          entity.z = live.z;
+          entity.yaw = live.yaw;
+          entity.distance = undefined;
+        }
+      }
+      // Picking walks up from the hit mesh to this record; it is the same
+      // record the motion feed mutates in place.
       marker.userData.entity = entity;
       marker.userData.isBot = kind === "minecraft:player" && !!bot && !!entity.name && entity.name === bot.name;
       lastEntities.push(entity);
-      entityGroup.add(marker);
+      seen.add(key);
     }
+    for (const [key, marker] of entityMarkers) {
+      if (seen.has(key)) continue;
+      dropMarker(marker);
+      entityMarkers.delete(key);
+    }
+    if (window.__viewerStats) window.__viewerStats.entities = entityMarkers.size;
 
     if (bot) {
-      if (lastBotPos && Math.hypot(bot.x - lastBotPos.x, bot.z - lastBotPos.z) > 0.05) {
-        walkEnergy = 1;
+      if (liveWins && prevBot) {
+        // Keep the frame the motion feed drew; the snapshot components predate
+        // the scan. The next motion frame moves it again in ~100 ms.
+        bot.x = prevBot.x;
+        bot.y = prevBot.y;
+        bot.z = prevBot.z;
+        bot.yaw = prevBot.yaw;
+        bot.pitch = prevBot.pitch;
+      } else {
+        if (lastBotPos && Math.hypot(bot.x - lastBotPos.x, bot.z - lastBotPos.z) > 0.05) {
+          walkEnergy = 1;
+        }
+        lastBotPos = { x: bot.x, y: bot.y, z: bot.z };
+        botGroup.position.set(bot.x, bot.y, bot.z);
       }
-      lastBotPos = { x: bot.x, y: bot.y, z: bot.z };
 
       botGroup.visible = !firstPerson;
-      botGroup.position.set(bot.x, bot.y, bot.z);
       // The bot has no entry in `entities` (it is the camera's subject), so it
       // gets its own pickable record.
       botGroup.userData.entity = {
@@ -2091,6 +2185,83 @@
     // Keep an open entity card on the entity it names, and its highlight box
     // on the new position.
     refreshInspect();
+  }
+
+  // --- motion between snapshots --------------------------------------------
+  //
+  // The snapshot is 2 s of chunk scanning; this feed is only transforms, so it
+  // runs at 10 Hz. Without it the bot teleports a couple of blocks at a time
+  // and the mobs look frozen between samples.
+
+  let motionInFlight = false;
+
+  function applyMotion(data) {
+    if (!data || !Number.isFinite(data.t)) return;
+    // A frame older than the snapshot on screen would drag things backwards.
+    if (data.t <= lastSnapshotMs) return;
+    lastMotionT = data.t;
+
+    const bot = data.bot;
+    if (bot && lastBot) {
+      if (lastBotPos && Math.hypot(bot.x - lastBotPos.x, bot.z - lastBotPos.z) > 0.02) {
+        walkEnergy = 1;
+      }
+      lastBotPos = { x: bot.x, y: bot.y, z: bot.z };
+      lastBot.x = bot.x;
+      lastBot.y = bot.y;
+      lastBot.z = bot.z;
+      lastBot.yaw = bot.yaw;
+      lastBot.pitch = bot.pitch;
+
+      botGroup.visible = !firstPerson;
+      botGroup.position.set(bot.x, bot.y, bot.z);
+      if (botGroup.userData.entity) {
+        botGroup.userData.entity.x = bot.x;
+        botGroup.userData.entity.y = bot.y;
+        botGroup.userData.entity.z = bot.z;
+        botGroup.userData.entity.yaw = bot.yaw;
+      }
+      if (steveParts) {
+        steveParts.character.rotation.y = mcYaw(bot.yaw ?? 0);
+        steveParts.headPivot.rotation.x = THREE.MathUtils.degToRad(-(bot.pitch || 0));
+      }
+      // In first person the camera rides the eyes but keeps the viewer's own
+      // yaw/pitch: syncing those at 10 Hz would fight the mouse.
+      if (firstPerson) camera.position.set(bot.x, bot.y + 1.62, bot.z);
+    }
+
+    for (const [id, x, y, z, yaw] of data.e || []) {
+      const marker = entityMarkers.get(`e${id}`);
+      if (!marker) continue;
+      marker.position.set(x, y, z);
+      marker.rotation.y = mcYaw(yaw ?? 0);
+      const record = marker.userData.entity;
+      if (record) {
+        record.x = x;
+        record.y = y;
+        record.z = z;
+        record.yaw = yaw;
+        // The snapshot distance goes stale between samples; let the inspect
+        // card compute it from the live positions instead.
+        record.distance = undefined;
+      }
+    }
+    refreshInspect();
+  }
+
+  /// Same origin on the LAN, loopback from a `file://` page. One request in
+  /// flight at a time: a slow frame is skipped rather than queued.
+  async function pollMotion() {
+    if (motionInFlight || document.visibilityState === "hidden") return;
+    motionInFlight = true;
+    try {
+      const response = await fetch(`${API}/motion`, { cache: "no-store" });
+      if (response.ok) applyMotion(await response.json());
+    } catch {
+      // An older bot without the route still works at snapshot speed.
+    } finally {
+      motionInFlight = false;
+    }
   }
 
   /// Block under a screen point, or null when the ray misses the exported world.

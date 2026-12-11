@@ -9,6 +9,7 @@
 //! | method | path    | body                       | effect                          |
 //! |--------|---------|----------------------------|---------------------------------|
 //! | GET    | /state  | –                          | perception + busy + inventory   |
+//! | GET    | /motion | –                          | 10 Hz bot + entity transforms   |
 //! | POST   | /chat   | `{"text": "!stats"}`       | runs a command as if chat sent it|
 //! | POST   | /goto   | `{"x":0.0,"y":64.0,"z":0.0}`| starts a chained trip           |
 //! | POST   | /dig    | `{"x":0,"y":64,"z":0}`     | walk to a block and break it    |
@@ -222,6 +223,7 @@ fn cookie_value(raw: &str, name: &str) -> Option<String> {
 pub fn router() -> Router {
     Router::new()
         .route("/state", get(state))
+        .route("/motion", get(motion))
         .route("/chat", post(chat_command))
         .route("/goto", post(goto))
         .route("/dig", post(dig))
@@ -454,6 +456,21 @@ async fn cors(request: Request, next: Next) -> Response {
 
 fn unavailable() -> Response {
     (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "not in game" }))).into_response()
+}
+
+/// Bot and entity transforms only, published at 10 Hz between snapshots.
+///
+/// The body is pre-serialised by the ECS system, so this costs one string
+/// clone and never touches the chunk world lock.
+async fn motion() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("application/json")),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        crate::telemetry::motion_json(),
+    )
+        .into_response()
 }
 
 async fn state() -> Json<Value> {

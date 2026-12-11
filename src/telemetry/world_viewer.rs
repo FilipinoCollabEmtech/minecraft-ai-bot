@@ -7,15 +7,21 @@
 //! put the client more than ten ticks behind the server, which shows up as
 //! lagged pathfinder channels, skipped ticks and dropped connections. The ECS
 //! system now only snapshots a handful of components and hands off.
+//!
+//! A second, much cheaper system publishes a 10 Hz transform feed for the
+//! viewer. It reads only `Position`/`LookDirection` — no chunk lock and no
+//! block scan — so the bot and mobs move smoothly while the terrain still
+//! rebuilds once per snapshot.
 
 use std::{
     collections::HashMap,
+    fmt::Write as _,
     fs,
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use azalea::{
@@ -33,7 +39,7 @@ use azalea::{
     player::GameProfileComponent,
     world::{Chunk, WorldName, Worlds},
 };
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
 const OUTPUT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/viewer/world_state.js");
@@ -48,19 +54,46 @@ const MAX_PALETTE: usize = 36 * 36;
 const ENTITY_RADIUS: f64 = 64.0;
 const MAX_ENTITIES: usize = 96;
 
+/// Position feed cadence. The snapshot walks 211k blocks; this one only formats
+/// a hundred transforms, so 10 Hz is cheap. A wall-clock gate rather than a
+/// tick count keeps it at 10 Hz even if the client is ticked faster.
+const MOTION_INTERVAL: Duration = Duration::from_millis(100);
+
 /// One export at a time. Without this a slow scan would queue another thread
 /// every two seconds.
 static EXPORTING: AtomicBool = AtomicBool::new(false);
 
+/// Latest motion frame, already serialised so the HTTP handler does no work
+/// beyond a clone. Empty until the bot is in a world.
+static MOTION: LazyLock<Mutex<String>> =
+    LazyLock::new(|| Mutex::new(String::from(r#"{"t":0,"bot":null,"e":[]}"#)));
+
+/// The current motion frame, for `GET /motion`.
+pub fn motion_json() -> String {
+    MOTION.lock().clone()
+}
+
 #[derive(Resource, Default)]
 struct ViewerTick(u32);
+
+/// Wall-clock gate for [`export_motion`], see [`MOTION_INTERVAL`].
+#[derive(Resource)]
+struct MotionClock(Instant);
+
+impl Default for MotionClock {
+    fn default() -> Self {
+        Self(Instant::now())
+    }
+}
 
 pub struct WorldViewerPlugin;
 
 impl Plugin for WorldViewerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ViewerTick>()
-            .add_systems(GameTick, export_world.after(PhysicsSystems));
+            .init_resource::<MotionClock>()
+            .add_systems(GameTick, export_world.after(PhysicsSystems))
+            .add_systems(GameTick, export_motion.after(PhysicsSystems));
     }
 }
 
@@ -80,6 +113,7 @@ fn export_world(
     >,
     others: Query<
         (
+            Entity,
             &EntityKindComponent,
             &Position,
             Option<&GameProfileComponent>,
@@ -106,6 +140,11 @@ fn export_world(
         return;
     }
 
+    let updated_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+
     let frame = Frame {
         world: world_name.0.to_string(),
         center: ChunkPos::from(position),
@@ -119,33 +158,38 @@ fn export_world(
             .unwrap_or_else(|| "JaxBot".to_owned()),
         health: health.map(|health| health.0 as u32).unwrap_or(20),
         food: hunger.map(|hunger| hunger.food).unwrap_or(20),
+        updated_ms,
     };
 
     let mut entities: Vec<EntityFrame> = others
         .iter()
-        .filter_map(|(kind, entity_position, profile, health, look, carried)| {
-            let distance = (entity_position.x - position.x).hypot(entity_position.z - position.z);
-            if distance > ENTITY_RADIUS {
-                return None;
-            }
-            // Dropped items are all the same entity kind, so the viewer needs
-            // the stack to tell a log from an axe. `ItemItem` carries it; a
-            // stack can be empty while the entity is still in flight.
-            let item = carried
-                .filter(|item| item.0.is_present())
-                .map(|item| item.0.kind().to_str());
-            Some(EntityFrame {
-                kind: kind.0.to_str(),
-                name: profile.map(|profile| profile.0.name.clone()),
-                item,
-                x: entity_position.x,
-                y: entity_position.y,
-                z: entity_position.z,
-                yaw: look.map(|look| look.y_rot()).unwrap_or(0.0),
-                health: health.map(|health| health.0),
-                distance,
-            })
-        })
+        .filter_map(
+            |(entity, kind, entity_position, profile, health, look, carried)| {
+                let distance =
+                    (entity_position.x - position.x).hypot(entity_position.z - position.z);
+                if distance > ENTITY_RADIUS {
+                    return None;
+                }
+                // Dropped items are all the same entity kind, so the viewer needs
+                // the stack to tell a log from an axe. `ItemItem` carries it; a
+                // stack can be empty while the entity is still in flight.
+                let item = carried
+                    .filter(|item| item.0.is_present())
+                    .map(|item| item.0.kind().to_str());
+                Some(EntityFrame {
+                    id: entity.index_u32(),
+                    kind: kind.0.to_str(),
+                    name: profile.map(|profile| profile.0.name.clone()),
+                    item,
+                    x: entity_position.x,
+                    y: entity_position.y,
+                    z: entity_position.z,
+                    yaw: look.map(|look| look.y_rot()).unwrap_or(0.0),
+                    health: health.map(|health| health.0),
+                    distance,
+                })
+            },
+        )
         .collect();
     entities.sort_by(|a, b| a.distance.total_cmp(&b.distance));
     entities.truncate(MAX_ENTITIES);
@@ -182,6 +226,71 @@ fn export_world(
     });
 }
 
+/// Publishes the transform-only frame the viewer polls at 10 Hz.
+///
+/// Deliberately does not touch `Worlds`: the 2 s snapshot holds the chunk lock
+/// only long enough to clone handles because the scan starves the packet
+/// thread, and this system must never repeat that mistake. A query over loaded
+/// entities and a hundred `f64`s is microseconds of work.
+fn export_motion(
+    mut clock: ResMut<MotionClock>,
+    players: Query<(&Position, Option<&LookDirection>), With<LocalEntity>>,
+    others: Query<(Entity, &Position, Option<&LookDirection>), Without<LocalEntity>>,
+) {
+    if clock.0.elapsed() < MOTION_INTERVAL {
+        return;
+    }
+    clock.0 = Instant::now();
+
+    let Ok((position, look)) = players.single() else {
+        return;
+    };
+
+    // Same radius and cap as the snapshot, so an id in the feed always has a
+    // marker in the viewer. Sorting keeps the truncation stable.
+    let mut nearby: Vec<(f64, u32, f64, f64, f64, f32)> = others
+        .iter()
+        .filter_map(|(entity, at, at_look)| {
+            let distance = (at.x - position.x).hypot(at.z - position.z);
+            (distance <= ENTITY_RADIUS).then_some((
+                distance,
+                entity.index_u32(),
+                at.x,
+                at.y,
+                at.z,
+                at_look.map(|look| look.y_rot()).unwrap_or(0.0),
+            ))
+        })
+        .collect();
+    nearby.sort_by(|a, b| a.0.total_cmp(&b.0));
+    nearby.truncate(MAX_ENTITIES);
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+
+    let mut out = String::with_capacity(128 + nearby.len() * 40);
+    let _ = write!(
+        out,
+        r#"{{"t":{now},"bot":{{"x":{:.3},"y":{:.3},"z":{:.3},"yaw":{:.2},"pitch":{:.2}}},"e":["#,
+        position.x,
+        position.y,
+        position.z,
+        look.map(|look| look.y_rot()).unwrap_or(0.0),
+        look.map(|look| look.x_rot()).unwrap_or(0.0),
+    );
+    for (index, (_, id, x, y, z, yaw)) in nearby.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "[{id},{x:.3},{y:.3},{z:.3},{yaw:.2}]");
+    }
+    out.push_str("]}");
+
+    *MOTION.lock() = out;
+}
+
 /// Clears [`EXPORTING`] even if the scan panics, so one bad export does not
 /// freeze the viewer forever.
 struct ExportGuard;
@@ -203,10 +312,17 @@ struct Frame {
     name: String,
     health: u32,
     food: u32,
+    /// When the components above were read, in epoch milliseconds. The block
+    /// scan runs for up to a second afterwards, so the viewer compares this
+    /// against motion frames to keep the freshest position on screen.
+    updated_ms: u64,
 }
 
 /// Another entity in the world, flattened for JSON.
 struct EntityFrame {
+    /// ECS index, stable for the life of the entity. The motion feed sends the
+    /// same number, so the viewer can move a marker instead of rebuilding it.
+    id: u32,
     kind: &'static str,
     name: Option<String>,
     /// Item id for `minecraft:item` entities, so a dropped log is not a box.
@@ -278,10 +394,7 @@ fn build_snapshot(
         exported.push(json!({ "x": chunk_pos.x, "z": chunk_pos.z, "layers": layers }));
     }
 
-    let updated = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0);
+    let updated = frame.updated_ms / 1000;
 
     let sense = crate::sense::latest();
     let sense_json = json!({
@@ -293,6 +406,7 @@ fn build_snapshot(
 
     json!({
         "updated": updated,
+        "updated_ms": frame.updated_ms,
         "status": "online",
         "world": frame.world,
         "bot": {
@@ -315,6 +429,7 @@ fn build_snapshot(
         "entities": entities
             .iter()
             .map(|entity| json!({
+                "id": entity.id,
                 "kind": entity.kind,
                 "name": entity.name,
                 "item": entity.item,
