@@ -1572,22 +1572,18 @@
     } catch { /* storage blocked: the toggles still work for this session */ }
   }
 
-  /// Push the current pair into both the toolbar labels and the settings
-  /// switches, so the two ways of changing them never disagree.
-  function syncToggleUi() {
+  /// Push the current pair into the settings switches, so a toolbar change and
+  /// a reload always show the state that is actually in use.
+  function syncSettingsUi() {
     const cutBox = document.getElementById("set-cutaway");
     if (cutBox) cutBox.checked = cutaway;
     const texBox = document.getElementById("set-textures");
     if (texBox) texBox.checked = texturesEnabled;
-    const cutLabel = document.querySelector("#btn-cutaway .lbl");
-    if (cutLabel) cutLabel.textContent = `Cutaway: ${cutaway ? "on" : "off"}`;
-    const texLabel = document.querySelector("#btn-textures .lbl");
-    if (texLabel) texLabel.textContent = `Textures: ${texturesEnabled ? "on" : "off"}`;
   }
 
   function applyCutaway(on) {
     cutaway = on;
-    syncToggleUi();
+    syncSettingsUi();
     saveSettings();
     lastUpdated = -1;
     loadSnapshot();
@@ -1597,7 +1593,7 @@
     texturesEnabled = on;
     cellCache.clear();
     geometryCache.clear();
-    syncToggleUi();
+    syncSettingsUi();
     saveSettings();
     lastUpdated = -1;
     loadSnapshot();
@@ -1614,7 +1610,7 @@
 
   function init() {
     readSettings();
-    syncToggleUi();
+    syncSettingsUi();
     atlasTexture = new THREE.TextureLoader().load("assets/textures.png", () => {
       // Padding a canvas needs same-origin pixels; a file:// image taints the
       // canvas and WebGL would refuse to upload it. Offline then falls back to
@@ -1743,8 +1739,6 @@
     document.getElementById("btn-focus")?.addEventListener("click", focusBot);
     document.getElementById("btn-top")?.addEventListener("click", topView);
     document.getElementById("btn-reload")?.addEventListener("click", () => { lastUpdated = -1; loadSnapshot(); });
-    document.getElementById("btn-cutaway")?.addEventListener("click", () => applyCutaway(!cutaway));
-    document.getElementById("btn-textures")?.addEventListener("click", () => applyTextures(!texturesEnabled));
     document.getElementById("btn-settings")?.addEventListener("click", () => {
       setSettingsOpen(document.getElementById("settings")?.hidden ?? true);
     });

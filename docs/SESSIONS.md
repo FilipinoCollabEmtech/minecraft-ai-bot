@@ -526,3 +526,12 @@ render loop is 40+ fps; the world/bot only teleports on each snapshot. The `1 fp
 1195 ms` badge is the full-mesh rebuild, not the frame rate. If the user wants smooth
 motion, the cheap win is interpolating bot/entity positions between snapshots; speeding
 the export up is a bigger cost because the scan is 211k block reads.
+
+### 16:50 A - viewer toggles removed from the toolbar (follow-up to 16:42)
+
+The user intended the two toggles to live in Settings, not be duplicated. `viewer/index.html`
+drops the Cutaway and Textures buttons and one separator; `viewer/viewer.js` drops their
+click handlers and the toolbar-label sync, keeping only the settings switches; and
+`viewer/README.md` names the panel as the only home. Verified live: seven toolbar buttons
+remain, the gear opens the panel, both switches still reflect the saved state and rebuild
+the mesh. No `src/**`, `ui/**` or bot changes; `config.json` stays dirty.
