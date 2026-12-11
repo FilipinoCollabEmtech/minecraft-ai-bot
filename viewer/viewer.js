@@ -1552,7 +1552,69 @@
     tex.needsUpdate = true;
   }
 
+  const SETTINGS_KEY = "mcai.viewer.settings";
+
+  /// Read the toggles before the first mesh build, so a reload keeps the view
+  /// the user left. Private mode and a corrupt entry both fall back to the
+  /// defaults instead of throwing during init.
+  function readSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
+      if (!saved || typeof saved !== "object") return;
+      if (typeof saved.cutaway === "boolean") cutaway = saved.cutaway;
+      if (typeof saved.textures === "boolean") texturesEnabled = saved.textures;
+    } catch { /* keep the defaults */ }
+  }
+
+  function saveSettings() {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ cutaway, textures: texturesEnabled }));
+    } catch { /* storage blocked: the toggles still work for this session */ }
+  }
+
+  /// Push the current pair into both the toolbar labels and the settings
+  /// switches, so the two ways of changing them never disagree.
+  function syncToggleUi() {
+    const cutBox = document.getElementById("set-cutaway");
+    if (cutBox) cutBox.checked = cutaway;
+    const texBox = document.getElementById("set-textures");
+    if (texBox) texBox.checked = texturesEnabled;
+    const cutLabel = document.querySelector("#btn-cutaway .lbl");
+    if (cutLabel) cutLabel.textContent = `Cutaway: ${cutaway ? "on" : "off"}`;
+    const texLabel = document.querySelector("#btn-textures .lbl");
+    if (texLabel) texLabel.textContent = `Textures: ${texturesEnabled ? "on" : "off"}`;
+  }
+
+  function applyCutaway(on) {
+    cutaway = on;
+    syncToggleUi();
+    saveSettings();
+    lastUpdated = -1;
+    loadSnapshot();
+  }
+
+  function applyTextures(on) {
+    texturesEnabled = on;
+    cellCache.clear();
+    geometryCache.clear();
+    syncToggleUi();
+    saveSettings();
+    lastUpdated = -1;
+    loadSnapshot();
+  }
+
+  function setSettingsOpen(open) {
+    const panel = document.getElementById("settings");
+    const button = document.getElementById("btn-settings");
+    if (!panel) return;
+    panel.hidden = !open;
+    button?.classList.toggle("on", open);
+    button?.setAttribute("aria-expanded", String(open));
+  }
+
   function init() {
+    readSettings();
+    syncToggleUi();
     atlasTexture = new THREE.TextureLoader().load("assets/textures.png", () => {
       // Padding a canvas needs same-origin pixels; a file:// image taints the
       // canvas and WebGL would refuse to upload it. Offline then falls back to
@@ -1681,23 +1743,19 @@
     document.getElementById("btn-focus")?.addEventListener("click", focusBot);
     document.getElementById("btn-top")?.addEventListener("click", topView);
     document.getElementById("btn-reload")?.addEventListener("click", () => { lastUpdated = -1; loadSnapshot(); });
-    document.getElementById("btn-cutaway")?.addEventListener("click", e => {
-      cutaway = !cutaway;
-      const label = e.currentTarget.querySelector(".lbl");
-      const text = `Cutaway: ${cutaway ? "on" : "off"}`;
-      if (label) label.textContent = text; else e.currentTarget.textContent = text;
-      lastUpdated = -1;
-      loadSnapshot();
+    document.getElementById("btn-cutaway")?.addEventListener("click", () => applyCutaway(!cutaway));
+    document.getElementById("btn-textures")?.addEventListener("click", () => applyTextures(!texturesEnabled));
+    document.getElementById("btn-settings")?.addEventListener("click", () => {
+      setSettingsOpen(document.getElementById("settings")?.hidden ?? true);
     });
-    document.getElementById("btn-textures")?.addEventListener("click", e => {
-      texturesEnabled = !texturesEnabled;
-      const label = e.currentTarget.querySelector(".lbl");
-      const text = `Textures: ${texturesEnabled ? "on" : "off"}`;
-      if (label) label.textContent = text; else e.currentTarget.textContent = text;
-      cellCache.clear();
-      geometryCache.clear();
-      lastUpdated = -1;
-      loadSnapshot();
+    document.getElementById("settings-close")?.addEventListener("click", () => setSettingsOpen(false));
+    document.getElementById("set-cutaway")?.addEventListener("change", e => applyCutaway(e.currentTarget.checked));
+    document.getElementById("set-textures")?.addEventListener("change", e => applyTextures(e.currentTarget.checked));
+    document.addEventListener("pointerdown", e => {
+      const panel = document.getElementById("settings");
+      if (!panel || panel.hidden) return;
+      if (panel.contains(e.target) || document.getElementById("btn-settings")?.contains(e.target)) return;
+      setSettingsOpen(false);
     });
     document.getElementById("btn-fp")?.addEventListener("click", e => {
       firstPerson = !firstPerson;
@@ -1766,6 +1824,7 @@
       if (e.key === "Escape") {
         if (digPicking) stopDigPick();
         else if (inspectMode) setInspectMode(false);
+        else if (!(document.getElementById("settings")?.hidden ?? true)) setSettingsOpen(false);
         else closeInspect();
       }
       if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();

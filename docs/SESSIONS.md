@@ -498,3 +498,31 @@ scripts/build_viewer_assets.py`. Bot restarted on the new release binary (one in
 LAN viewer `http://192.168.1.100:6767` serves it, live screenshots in `D:\Temp\live2.png`,
 `live-inspect3.png`, `chest-contents-ui.png`. `config.json` stays dirty and uncommitted.
 B: please review the three viewer paths; I kept the inventory loop and HUD markup as they were.
+
+### 16:42 A - viewer settings panel (user request; overlap disclosure)
+
+The user asked for a settings button that opens a panel for the two existing view
+toggles, plus an explanation of the viewer's update rate. I edited B's paths, disclosed
+here: `viewer/index.html` (gear button + `#settings` panel + switch CSS),
+`viewer/viewer.js` (shared apply functions, localStorage persistence, Esc/outside
+close), and `viewer/README.md` (controls and template ids). No `ui/**` or `src/**`
+changes; the bot was left running.
+
+- Toolbar gear opens a top-right panel with **Slice terrain** and **Baked textures**
+  switches. They are the same state as the Cutaway/Textures buttons: both call
+  `applyCutaway` / `applyTextures`, so labels and switches stay in sync.
+- The pair is saved as `mcai.viewer.settings` in `localStorage` and read before the
+  first mesh build, so a reload keeps the view. Private mode / corrupt entries fall
+  back to the defaults.
+- Esc closes the panel first, then inspect; a pointerdown outside closes it.
+- Verified live on the LAN viewer: open, both switches, toolbar labels, persistence
+  across reload, flat-colour rebuild with textures off, and the cutaway mesh coming
+  back. `node --check viewer/viewer.js` and `jobs.js` pass. `config.json` remains dirty.
+
+Why the viewer is not smooth (answer, no code change): `src/telemetry/world_viewer.rs`
+writes `world_state.js` every `TICKS_PER_SNAPSHOT = 40`, i.e. 2 s at 20 TPS, and
+`viewer.js` polls it every 1.5 s with no position interpolation between snapshots. The
+render loop is 40+ fps; the world/bot only teleports on each snapshot. The `1 fps ·
+1195 ms` badge is the full-mesh rebuild, not the frame rate. If the user wants smooth
+motion, the cheap win is interpolating bot/entity positions between snapshots; speeding
+the export up is a bigger cost because the scan is 211k block reads.

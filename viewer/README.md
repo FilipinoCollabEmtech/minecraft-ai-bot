@@ -172,11 +172,13 @@ dig picking, then inspect mode, then closes the card. The markup and CSS live in
 - **Space / E** — fly up, **Shift / Q** — fly down
 - **Scroll** — adjust fly speed
 - **1** — toggle the inspect picker (click things for an info card)
-- **Esc** — cancel picking, leave inspect mode, or close the card
+- **Esc** — cancel picking, close the settings panel, leave inspect mode, or close the card
 - **Focus bot** — third-person camera near the bot
 - **Top view** — overhead view of the bot area
 - **Cutaway: on/off** — hide blocks above the bot so it stays visible underground
 - **Textures: on/off** — switch between textured and flat-color blocks
+- **Settings** — gear button opens a panel with the same Slice terrain and Baked textures
+  switches; the choice is remembered in `localStorage`
 - **First person / Third person** — ride the bot using its exported yaw/pitch, or return to free-fly
 
 The top-left readout shows frame rate, frame time, and how many blocks the face
@@ -187,9 +189,11 @@ The HUD uses three floating glass cards: brand + FPS (top-left), the view toolba
 (top-right). Inspect lives in a bottom-centre dock, the job board is a left
 slide-over, and the key legend/build chip sit in the bottom corners. The markup
 and CSS are a template — restyle or delete it freely; `viewer.js` only reads the
-`t-*`, `btn-*`, `insp-*`, `job-*` and `dig-status` ids. The three text toggles
+`t-*`, `btn-*`, `insp-*`, `job-*`, `set-*` and `dig-status` ids. The text toggles
 (Cutaway/Textures/First person) write into a `.lbl` span when present, so their
-icons survive a click.
+icons survive a click. The settings panel is the labeled home for the two view
+toggles; both it and the toolbar buttons call the same apply functions, so the
+switches and the labels never disagree.
 
 The Steve figure with the nametag, hearts and hunger bar is the bot; wire boxes are loaded chunk bounds.
 
